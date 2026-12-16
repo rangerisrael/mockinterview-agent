@@ -60,9 +60,10 @@ Optional, chosen in setup under **Talking interviewer** (default: Maya; "Off" = 
 
 ### Asset licensing (important)
 
-- `public/mixamo/Polygon/` (the Synty zips, 333 MB) and `public/avatars/polygon/` (the extracted characters and texture) are **gitignored**. Synty's licence doesn't allow redistributing raw assets in a public repo, and the zips exceed GitHub's 100 MB file limit. To set up on a new machine, extract from `POLYGON_Office_SourceFiles_v4.zip`: `SourceFiles/Characters/SK_Chr_{Business,Boss,Developer}_{Female,Male}_01.fbx` and `SourceFiles/Textures/PolygonOffice_Texture_01_A.png` into `public/avatars/polygon/`.
-- A deployment without those files still works and uses Beta.
-- The Mixamo FBX files are not committed yet. Committing them to a public repo also redistributes the raw files; decide before pushing.
+- **Committed:** `public/avatars/polygon/`, which holds the six characters the app uses and one texture (about 2.5 MB), so deployments such as Vercel show the real characters instead of Beta. They were extracted from `POLYGON_Office_SourceFiles_v4.zip`: `SourceFiles/Characters/SK_Chr_{Business,Boss,Developer}_{Female,Male}_01.fbx` and `SourceFiles/Textures/PolygonOffice_Texture_01_A.png`.
+- **Not committed:** `public/mixamo/Polygon/`, the full Synty source zips (333 MB, over GitHub's 100 MB file limit).
+- **Licensing:** the Synty and Mixamo files are licensed assets, and while this repo is public, anyone can download them from it. Synty's licence restricts redistributing raw assets, so consider making the repo private. Any deployed site also serves the files to visitors' browsers.
+- If the character files are missing, the app still works and uses Beta.
 
 ## UI / UX
 
