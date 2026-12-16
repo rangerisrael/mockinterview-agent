@@ -49,6 +49,15 @@ export interface Evaluation {
   strengths: string[];
   improvements: string[];
   modelAnswer: string;
+  /** What modelAnswer is: the candidate's own answer rewritten stronger, or a sample answer (skipped or offline). */
+  answerKind?: "improved" | "sample";
+}
+
+/** Short candidate background sent with an answer, so suggested answers sound like this person. */
+export interface Background {
+  headline: string;
+  skills: string[];
+  recentRole?: { title: string; company: string };
 }
 
 export interface SetupOptions {

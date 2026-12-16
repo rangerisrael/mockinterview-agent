@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { Evaluation, Level, Mode, Profile, Question, QuestionKind, Result, SetupOptions, TestCase } from "@/lib/types";
+import type { Background, Evaluation, Level, Mode, Profile, Question, QuestionKind, Result, SetupOptions, TestCase } from "@/lib/types";
 import { isRunnable, runTests, type RunOutcome } from "@/lib/runTests";
 import CodeEditor from "./CodeEditor";
 import { AISettingsButton } from "./AISettings";
@@ -269,6 +269,11 @@ export default function InterviewApp() {
           <SessionStep
             questions={questions}
             options={options}
+            background={
+              profile
+                ? { headline: profile.headline, skills: profile.skills.slice(0, 15), recentRole: profile.roles[0] && { title: profile.roles[0].title, company: profile.roles[0].company } }
+                : undefined
+            }
             notice={notice}
             onDone={(r) => {
               setResults(r);
@@ -874,11 +879,14 @@ const STAR = ["Situation", "Task", "Action", "Result"];
 function SessionStep({
   questions,
   options,
+  background,
   notice,
   onDone,
 }: {
   questions: Question[];
   options: SetupOptions;
+  /** Sent with each answer so suggested answers fit this candidate. */
+  background?: Background;
   notice: string;
   onDone: (r: Result[]) => void;
 }) {
@@ -1000,7 +1008,7 @@ function SessionStep({
               ),
         };
       }
-      const ev = await post<Evaluation>("/api/evaluate", { question: q, answer: value, role: options.role, level: options.level, tests });
+      const ev = await post<Evaluation>("/api/evaluate", { question: q, answer: value, role: options.role, level: options.level, tests, background });
       if (timedOut) ev.feedback = `Time's up. ${ev.feedback}`;
       setEvaluation(ev);
       dictation.stop();
@@ -1400,13 +1408,20 @@ function FeedbackBlock({ ev, code = false }: { ev: Evaluation; code?: boolean })
       {ev.improvements.filter(Boolean).length > 0 && <List title="To improve" items={ev.improvements.filter(Boolean)} tone="text-warning" />}
       {ev.modelAnswer && (
         <div>
-          <p className="font-semibold">{code ? "Reference solution" : "A strong answer"}</p>
+          <p className="font-semibold">
+            {code ? "Reference solution" : ev.answerKind === "improved" ? "Your answer, improved" : ev.answerKind === "sample" ? "How you could answer" : "A strong answer"}
+          </p>
           {code ? (
             <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded-control bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-100">
               <code>{ev.modelAnswer}</code>
             </pre>
           ) : (
-            <p className="text-muted">{ev.modelAnswer}</p>
+            <>
+              <blockquote className="mt-1.5 whitespace-pre-line border-l-2 border-brand/50 pl-3 leading-relaxed text-fg/85">
+                <Inline text={ev.modelAnswer} />
+              </blockquote>
+              {/\[[^\]]+\]/.test(ev.modelAnswer) && <p className="mt-1.5 text-xs text-muted">Fill the [brackets] with your own details.</p>}
+            </>
           )}
         </div>
       )}
