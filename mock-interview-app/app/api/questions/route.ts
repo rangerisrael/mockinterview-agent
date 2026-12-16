@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { aiFor, type AI } from "@/lib/ai";
 import { fallbackCoding, fallbackQuestions } from "@/lib/fallback";
+import { MAX_QUESTIONS, skillPlan, type PlanPart } from "@/lib/plan";
 import type { Profile, Question, SetupOptions } from "@/lib/types";
 
 // Models vary casing/labels/shapes, so normalize instead of rejecting.
@@ -21,19 +22,62 @@ const difficulty = z
   .transform((v) => (/easy|junior/i.test(v) ? ("easy" as const) : /hard|senior/i.test(v) ? ("hard" as const) : ("medium" as const)))
   .catch("medium" as const);
 
-const QuestionSchema = z.object({
-  type: z.string().transform((v) => (/mcq|multiple|choice|judg/i.test(v) ? ("mcq" as const) : ("open" as const))),
-  category: z.string().transform((v) => (/behav/i.test(v) ? ("behavioral" as const) : ("technical" as const))),
-  topic: z.string().catch("General"),
-  difficulty,
-  prompt: z.string(),
-  code: optionalString,
-  options: z.unknown().transform((v) => (Array.isArray(v) ? v.map(String) : undefined)).optional(),
-  answerIndex: z.coerce.number().nullish().transform((v) => v ?? undefined).optional(),
-  explanation: optionalString,
-  keyPoints,
-});
-const Schema = z.object({ questions: z.array(QuestionSchema) });
+const QuestionSchema = z
+  .object({
+    type: z.string().catch("open"),
+    category: z.string().catch("technical"),
+    topic: z.string().catch("General"),
+    difficulty: difficulty.optional().transform((v) => v ?? ("medium" as const)),
+    // Some models say "question" or "text" instead of "prompt".
+    prompt: optionalString,
+    question: optionalString,
+    text: optionalString,
+    code: optionalString,
+    options: z.unknown().transform((v) => (Array.isArray(v) ? v.map((o) => (typeof o === "string" ? o : JSON.stringify(o))) : undefined)).optional(),
+    // 1, "1", "B", "B) ..." or the correct option's text.
+    answerIndex: z.unknown().optional(),
+    answer: z.unknown().optional(),
+    explanation: optionalString,
+    keyPoints,
+  })
+  .transform(({ question, text, answer, ...q }) => {
+    const prompt = q.prompt ?? question ?? text;
+    const options = q.options;
+    const answerIndex = toIndex(q.answerIndex ?? answer, options);
+    let type: "mcq" | "open" = /mcq|multiple|choice|judg/i.test(q.type) || (options?.length ?? 0) > 0 ? "mcq" : "open";
+    // A broken multiple-choice question (not 4 options, or no valid answer) is kept as a written one.
+    if (type === "mcq" && !(options?.length === 4 && answerIndex !== undefined)) type = "open";
+    return {
+      ...q,
+      prompt: prompt ?? "",
+      type,
+      category: /behav/i.test(q.category) ? ("behavioral" as const) : ("technical" as const),
+      options: type === "mcq" ? options : undefined,
+      answerIndex: type === "mcq" ? answerIndex : undefined,
+      keyPoints: q.keyPoints ?? (type === "open" && q.explanation ? [q.explanation] : undefined),
+    };
+  });
+
+/** Reads a correct-answer marker as an index 0-3: a number, "B", "B) …", or the option's own text. */
+function toIndex(v: unknown, options?: string[]): number | undefined {
+  let i: number | undefined;
+  if (typeof v === "number") i = v;
+  else if (typeof v === "string") {
+    const s = v.trim();
+    if (/^\d+$/.test(s)) i = Number(s);
+    else if (/^[A-Da-d](?:[).:\s]|$)/.test(s)) i = s.toUpperCase().charCodeAt(0) - 65;
+    else if (options) i = options.findIndex((o) => o.trim().toLowerCase() === s.toLowerCase());
+  }
+  return i !== undefined && Number.isInteger(i) && i >= 0 && i < 4 ? i : undefined;
+}
+
+/** Each question is checked on its own: one malformed item is dropped instead of failing the whole answer. */
+const Schema = z.object({ questions: z.array(z.unknown()) }).transform(({ questions }) =>
+  questions.flatMap((item) => {
+    const r = QuestionSchema.safeParse(item);
+    return r.success && r.data.prompt.trim() ? [r.data] : [];
+  }),
+);
 
 const CodingSchema = z.object({
   challenges: z.array(
@@ -52,7 +96,155 @@ const CodingSchema = z.object({
   ),
 });
 
+/** Questions per AI request. Larger sets are split so each answer stays well within the token limit. */
+const BATCH = 15;
+const BANDS = ["easy", "easy to medium", "medium", "medium to hard", "hard"];
+const THEMES = ["ownership", "conflict", "failure and lessons", "mentoring or leadership", "deadlines and prioritization", "stakeholder communication", "ambiguity", "learning something new fast", "giving and receiving feedback", "teamwork", "customer or user impact", "taking initiative"];
+
+/** A slice of a large question set: its difficulty and the topics it should cover, so batches written in parallel do not repeat each other. */
+type Part = { index: number; of: number; band: string; skills: string[]; themes: string[] };
+
+/** Rounds of "write N more" after the first answer, when the model wrote fewer than asked. */
+const TOP_UP_ROUNDS = 2;
+const promptKey = (p: string) => p.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 80);
+
+/**
+ * Writes exactly `count` questions if the model allows it. Models often write fewer than asked
+ * (or some items are unusable), so it asks again for the missing ones, listing the questions it
+ * already has so they are not repeated. Throws only if the first attempt fails outright.
+ */
 async function aiQuestions(ai: AI, profile: Profile, resumeText: string, options: SetupOptions, count: number): Promise<Question[]> {
+  const out: Question[] = [];
+  const seen = new Set<string>();
+  const take = (qs: Question[]) => {
+    for (const q of qs) {
+      const k = promptKey(q.prompt);
+      if (out.length < count && !seen.has(k)) {
+        seen.add(k);
+        out.push(q);
+      }
+    }
+  };
+  take(await aiQuestionsOnce(ai, profile, resumeText, options, count, []));
+  for (let round = 0; round < TOP_UP_ROUNDS && out.length < count; round++) {
+    const before = out.length;
+    try {
+      take(await aiQuestionsOnce(ai, profile, resumeText, options, count - out.length, out.map((q) => q.prompt)));
+    } catch (e) {
+      console.error("[questions] top-up failed:", e instanceof Error ? e.message.slice(0, 200) : e);
+      break;
+    }
+    if (out.length === before) break; // the model has nothing new to add
+  }
+  return out.map((q, i) => ({ ...q, id: `q${i + 1}` }));
+}
+
+/**
+ * One attempt at `count` questions. Up to BATCH it is one request. Above that, the set is split into
+ * parallel batches, each with its own difficulty band, focus skills and behavioral themes.
+ * Duplicates are removed. Batches that fail are skipped; throws only if all fail.
+ */
+async function aiQuestionsOnce(ai: AI, profile: Profile, resumeText: string, options: SetupOptions, count: number, avoid: string[]): Promise<Question[]> {
+  const n = Math.ceil(count / BATCH);
+  if (n === 1) return aiQuestionBatch(ai, profile, resumeText, options, count, null, avoid);
+  const sizes = Array.from({ length: n }, (_, k) => Math.floor(count / n) + (k < count % n ? 1 : 0));
+  const skills = options.focusSkills.length ? options.focusSkills : profile.skills.slice(0, 12);
+  const parts: Part[] = sizes.map((_, k) => ({
+    index: k + 1,
+    of: n,
+    // Spread easy to hard; with only 2 or 3 parts stay off the extremes ("easy to medium" … "medium to hard").
+    band: n <= 3 ? BANDS[1 + Math.round((k * 2) / (n - 1))] : BANDS[Math.round((k * (BANDS.length - 1)) / (n - 1))],
+    // Rotate the skills so each batch leads with different ones.
+    skills: skills.length ? skills.map((_, j) => skills[(j + k * Math.ceil(skills.length / n)) % skills.length]) : [],
+    themes: THEMES.filter((_, j) => j % n === k),
+  }));
+  const results = await Promise.allSettled(parts.map((p, k) => aiQuestionBatch(ai, profile, resumeText, options, sizes[k], p, avoid)));
+  const ok = results.filter((r) => r.status === "fulfilled");
+  if (!ok.length) throw (results[0] as PromiseRejectedResult).reason;
+  const seen = new Set<string>();
+  return ok
+    .flatMap((r) => r.value)
+    .filter((q) => {
+      const key = promptKey(q.prompt);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, count);
+}
+
+/** Runs `fn` over `items` with at most `limit` at a time (keeps free-tier rate limits happy). */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
+  const out: PromiseSettledResult<R>[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]).then(
+        (value) => ({ status: "fulfilled" as const, value }),
+        (reason) => ({ status: "rejected" as const, reason }),
+      );
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/**
+ * Per-skill mode: one request per skill (and one for behavioral), each asking for that part's exact
+ * count. A part the AI could not fill is topped up from the offline bank. Technical questions are
+ * tagged with their skill so the report can score each skill.
+ */
+async function perSkillQuestions(ai: AI, profile: Profile, resumeText: string, options: SetupOptions, plan: PlanPart[]) {
+  const parts = plan.filter((p) => p.count > 0);
+  const kindOf = (p: PlanPart) => (p.skill ? ("technical" as const) : ("behavioral" as const));
+  const partOptions = (p: PlanPart): SetupOptions => ({ ...options, focusSkills: p.skill ? [p.skill] : [], kinds: [kindOf(p)] });
+  const settled = ai.available
+    ? await mapLimit(parts, 4, (p) => aiQuestions(ai, profile, resumeText, partOptions(p), p.count))
+    : parts.map(() => ({ status: "rejected" as const, reason: new Error("no AI key") }));
+
+  const seen = new Set<string>();
+  const errors: string[] = [];
+  let fromAI = 0;
+  let fromBank = 0;
+  const groups = parts.map((p, k) => {
+    const r = settled[k];
+    if (r.status === "rejected" && ai.available) errors.push(`${p.skill ?? "Behavioral"}: ${r.reason instanceof Error ? r.reason.message.slice(0, 120) : r.reason}`);
+    const fresh = (qs: Question[]) => qs.filter((q) => !seen.has(q.prompt) && seen.add(q.prompt));
+    const got = fresh((r.status === "fulfilled" ? r.value : []).map((q) => ({ ...q, category: kindOf(p) }))).slice(0, p.count);
+    fromAI += got.length;
+    if (got.length < p.count) {
+      const extra = fresh(fallbackQuestions(profile, options.mode, p.count, p.skill ? [p.skill] : [], [kindOf(p)])).slice(0, p.count - got.length);
+      fromBank += extra.length;
+      got.push(...extra);
+    }
+    return got.map((q) => (p.skill ? { ...q, skill: p.skill } : q));
+  });
+  const questions = groups.flat().map((q, i) => ({ ...q, id: `q${i + 1}` }));
+  const asked = parts.reduce((t, p) => t + p.count, 0);
+  const missing = asked - questions.length;
+  const note = !ai.available
+    ? missing
+      ? `The offline bank had ${questions.length} of the ${asked} questions you asked for. Add your own AI key for the full set.`
+      : ""
+    : fromBank || missing
+      ? `The AI wrote ${fromAI} of ${asked} questions` +
+        (fromBank ? `; ${fromBank} more ${fromBank === 1 ? "comes" : "come"} from the offline bank` : "") +
+        (missing ? `; ${missing} could not be filled` : "") +
+        "."
+      : "";
+  return { questions, note, errors, usedAI: fromAI > 0 };
+}
+
+async function aiQuestionBatch(
+  ai: AI,
+  profile: Profile,
+  resumeText: string,
+  options: SetupOptions,
+  count: number,
+  part: Part | null,
+  avoid: string[] = [],
+): Promise<Question[]> {
   const typeRule =
     options.mode === "quiz"
       ? "All questions must be type 'mcq' (4 options, exactly one correct, answerIndex 0-3, with explanation), except behavioral ones may be 'mcq' situational judgment."
@@ -69,14 +261,28 @@ async function aiQuestions(ai: AI, profile: Profile, resumeText: string, options
       : kinds.includes("technical")
         ? "ALL technical (category 'technical'; incl. one scenario/system-design style and, if mcq is allowed, one code snippet in 'code'), no behavioral questions"
         : "ALL behavioral (category 'behavioral'), no technical questions";
+  const partRule = part
+    ? `\nThis is part ${part.index} of ${part.of} of a longer interview written in parallel. Make every question in this part ${part.band} difficulty.` +
+      (part.skills.length && kinds.includes("technical") ? ` Lead with these skills first: ${part.skills.slice(0, 4).join(", ")}.` : "") +
+      (part.themes.length && kinds.includes("behavioral") ? ` Behavioral questions in this part cover only these themes: ${part.themes.join(", ")}.` : "") +
+      " Prefer specific, less common angles over the most typical textbook questions so the parts do not overlap."
+    : "";
+  const order = part ? "" : " Order easy to hard.";
+  const avoidRule = avoid.length
+    ? `\nThese questions are already in the interview; write different ones (no rewording of them):\n${avoid
+        .slice(0, 40)
+        .map((p) => `- ${p.replace(/\s+/g, " ").slice(0, 100)}`)
+        .join("\n")}`
+    : "";
   const data = await ai.askJson(
     "You are a senior technical interviewer writing a professional mock interview. Tailor every question to the candidate's real resume skills and the target role. Behavioral 'open' questions use STAR framing and their keyPoints are: situation, task, specific action, measurable result, lesson learned. Never invent facts about the candidate.",
-    `Candidate profile: ${JSON.stringify(profile)}\n\nResume excerpt:\n${resumeText.slice(0, 6000)}\n\nTarget role: ${options.role}\nLevel: ${options.level}\nJob description: ${options.jobDescription || "(none)"}\n${focus}\n\nWrite exactly ${count} questions: ${mix}. Order easy to hard. ${typeRule}\nReturn {"questions":[{type,category,topic,difficulty,prompt,code?,options?,answerIndex?,explanation?,keyPoints?}]}`,
+    `Candidate profile: ${JSON.stringify(profile)}\n\nResume excerpt:\n${resumeText.slice(0, 6000)}\n\nTarget role: ${options.role}\nLevel: ${options.level}\nJob description: ${options.jobDescription || "(none)"}\n${focus}\n\nWrite exactly ${count} questions: ${mix}.${order} ${typeRule}${partRule}${avoidRule}\nReturn {"questions":[{type,category,topic,difficulty,prompt,code?,options?,answerIndex?,explanation?,keyPoints?}]}`,
     Schema,
     8000,
   );
-  return data.questions
-    .filter((q) => (q.type === "mcq" ? q.options?.length === 4 && q.answerIndex !== undefined && q.answerIndex >= 0 && q.answerIndex < 4 : true))
+  // The schema already repaired broken items and dropped unusable ones.
+  return data
+    .slice(0, count)
     .map((q, i) => ({ ...q, id: `q${i + 1}` }));
 }
 
@@ -142,7 +348,7 @@ export async function POST(req: Request) {
     options: SetupOptions;
   };
   options.focusSkills = (options.focusSkills ?? []).slice(0, 12);
-  const count = Math.min(Math.max(options.count || 10, 3), 25);
+  const count = Math.min(Math.max(options.count || 10, 3), MAX_QUESTIONS);
   const kinds = options.kinds?.length ? options.kinds : (["technical", "behavioral", "coding"] as const);
   options.kinds = [...kinds];
   const wantsQuestions = kinds.includes("technical") || kinds.includes("behavioral");
@@ -156,6 +362,30 @@ export async function POST(req: Request) {
 
   let questions: Question[] | null = wantsQuestions ? null : [];
   let coding: Question[] | null = codingCount ? null : [];
+  let note = "";
+
+  // Per-skill mode: a count for each skill. Its own path, with offline top-up per skill.
+  const plan = wantsQuestions ? skillPlan(options) : null;
+  if (plan) {
+    const [per, c] = await Promise.allSettled([
+      perSkillQuestions(ai, profile, resumeText, options, plan),
+      codingCount && ai.available ? aiCoding(ai, profile, options, codingCount) : Promise.resolve(null),
+    ]);
+    const done = per.status === "fulfilled" ? per.value : null;
+    if (done) done.errors.forEach((e) => fail("Questions", e));
+    else if (per.status === "rejected") fail("Questions", per.reason);
+    if (!ai.available) reasons.push("No AI key. Add your own key in AI settings for tailored questions.");
+    const aiCoded = c.status === "fulfilled" && c.value?.length ? c.value : null;
+    if (codingCount && ai.available && !aiCoded) fail("Coding challenges", c.status === "rejected" ? c.reason : "none returned");
+    return respond(
+      done?.questions ?? fallbackQuestions(profile, options.mode, count, options.focusSkills, options.kinds),
+      codingCount ? (aiCoded ?? fallbackCoding(options.focusSkills, codingCount)) : [],
+      !done?.usedAI || (codingCount > 0 && !aiCoded),
+      reasons,
+      done?.note ?? "",
+      ai.userKeyErrors[0],
+    );
+  }
 
   if (ai.available) {
     const [q, c] = await Promise.allSettled([
@@ -172,19 +402,28 @@ export async function POST(req: Request) {
   }
 
   const usedFallback = !questions || !coding;
+  // A large set can come back short if a batch failed: top it up from the offline bank.
+  if (questions && wantsQuestions && questions.length < count) {
+    const have = new Set(questions.map((q) => q.prompt));
+    const extra = fallbackQuestions(profile, options.mode, count - questions.length, options.focusSkills, options.kinds).filter((q) => !have.has(q.prompt));
+    note = `The AI wrote ${questions.length} of ${count} questions${extra.length ? `; ${extra.length} more ${extra.length === 1 ? "comes" : "come"} from the offline bank` : ""}.`;
+    questions = [...questions, ...extra].map((q, i) => ({ ...q, id: `q${i + 1}` }));
+  }
   questions ??= fallbackQuestions(profile, options.mode, count, options.focusSkills, options.kinds);
   coding ??= fallbackCoding(options.focusSkills, codingCount);
+  return respond(questions, coding, usedFallback, reasons, note, ai.userKeyErrors[0]);
+}
 
+function respond(questions: Question[], coding: Question[], usedFallback: boolean, reasons: string[], note: string, warning?: string) {
   // Coding challenges go after the warm-up questions, before behavioral ones.
   const tech = questions.filter((q) => q.category === "technical");
   const beh = questions.filter((q) => q.category === "behavioral");
-  const all = [...tech, ...coding, ...beh];
-
   return NextResponse.json({
-    questions: all,
+    questions: [...tech, ...coding, ...beh],
     source: usedFallback ? "fallback" : "ai",
     reason: reasons.join(" "),
-    // Tell the user when their own key failed even if a server key or the offline bank covered for it.
-    warning: ai.userKeyErrors[0],
+    note,
+    // Tell the user when their own key failed even if the offline bank covered for it.
+    warning,
   });
 }

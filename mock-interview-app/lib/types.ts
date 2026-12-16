@@ -23,6 +23,8 @@ export interface Question {
   answerIndex?: number;
   explanation?: string;
   keyPoints?: string[];
+  /** The focus skill this question was written for (per-skill mode); the report groups scores by it. */
+  skill?: string;
   /** Coding challenges only. */
   language?: string;
   functionName?: string;
@@ -47,6 +49,15 @@ export interface Evaluation {
   strengths: string[];
   improvements: string[];
   modelAnswer: string;
+  /** What modelAnswer is: the candidate's own answer rewritten stronger, or a sample answer (skipped or offline). */
+  answerKind?: "improved" | "sample";
+}
+
+/** Short candidate background sent with an answer, so suggested answers sound like this person. */
+export interface Background {
+  headline: string;
+  skills: string[];
+  recentRole?: { title: string; company: string };
 }
 
 export interface SetupOptions {
@@ -63,6 +74,15 @@ export interface SetupOptions {
   kinds: QuestionKind[];
   /** Number of coding challenges, used when `kinds` includes "coding". */
   codingCount: number;
+  /**
+   * Per-skill mode: set a question count for each focus skill (and for behavioral) instead of
+   * one total. Applies only with technical questions and specific focus skills (see lib/plan).
+   */
+  perSkill: boolean;
+  /** Questions per focus skill in per-skill mode; a missing skill uses DEFAULT_PER_SKILL. */
+  skillCounts: Record<string, number>;
+  /** Behavioral questions in per-skill mode. */
+  behavioralCount: number;
   /** Talking 3D interviewer: an avatar id from lib/avatars, or "off". */
   interviewer: string;
   /** Browser voice (voiceURI); empty = pick automatically. */

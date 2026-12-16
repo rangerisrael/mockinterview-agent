@@ -1,4 +1,4 @@
-import type { Evaluation, Profile, Question, QuestionKind } from "./types";
+import type { Background, Evaluation, Profile, Question, QuestionKind } from "./types";
 
 /** Skill dictionary used for heuristic parsing and offline question selection. */
 const SKILLS = [
@@ -112,7 +112,46 @@ export function fallbackQuestions(
   return picked.map((q, i) => ({ ...q, id: `q${i + 1}` }));
 }
 
-export function fallbackEvaluate(q: Question, answer: string): Evaluation {
+const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s);
+const pick = <T,>(items: T[], seed: string) => items[[...seed].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % items.length];
+
+/**
+ * Offline sample answer, phrased the way a candidate would say it out loud rather than as a list.
+ * Technical: the key points woven into spoken sentences, ending with a prompt to add a real example.
+ * Behavioral: a STAR story with [blanks] to fill in, using the candidate's latest role when known.
+ */
+export function sampleAnswer(q: Question, bg?: Background): string {
+  const points = (q.keyPoints ?? []).map((p) => lower(p.replace(/[.;]+$/, "").trim())).filter(Boolean);
+  if (q.category === "behavioral") {
+    const title = bg?.recentRole?.title?.trim();
+    const where =
+      bg?.recentRole?.company && title
+        ? `At ${bg.recentRole.company}, where I work as ${/^[aeiou]/i.test(title) ? "an" : "a"} ${title}`
+        : "In my last role, as [your job title]";
+    return [
+      `${where}, we had [the situation: what was happening and why it mattered]. My part was [your task: what you were responsible for].`,
+      `First I [the first concrete thing you did], then I [the next step], and I kept [the people involved] updated along the way, so nobody was surprised.`,
+      `In the end, [the result, with a number if you can: e.g. we shipped two days early, or errors dropped by 80%].`,
+      `What I took from it is [the lesson], and since then I [what you do differently now].`,
+    ].join("\n\n");
+  }
+  if (!points.length) return "";
+  const opener = pick(["Sure. The way I think about it is this.", "Good question. I'd break it into a few parts.", "Let me walk you through how I'd approach it."], q.prompt);
+  const [first, ...rest] = points;
+  const middle = rest.slice(0, -1);
+  const last = rest.at(-1);
+  const body = [
+    `${opener} I'd start with ${first}.`,
+    middle.length ? `From there I'd get into ${middle.join(", then ")}.` : "",
+    last ? `And I'd finish with ${last}, because that's usually where the real-world trade-offs show up.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const skill = bg?.skills.find((s) => s.toLowerCase() === q.topic.toLowerCase()) ?? q.topic;
+  return `${body}\n\nTo make it concrete, I'd add a short example from my own work with ${skill}: [a project where this came up], what I did, and what changed because of it.`;
+}
+
+export function fallbackEvaluate(q: Question, answer: string, bg?: Background): Evaluation {
   const text = answer.toLowerCase();
   const points = q.keyPoints ?? [];
   const stars: Record<string, string[]> = {
@@ -129,12 +168,16 @@ export function fallbackEvaluate(q: Question, answer: string): Evaluation {
   const coverage = points.length ? hit.length / points.length : 0.5;
   const lengthBonus = answer.trim().split(/\s+/).length >= 40 ? 0.1 : 0;
   const score = answer.trim() ? Math.min(5, Math.round((coverage + lengthBonus) * 5 * 10) / 10) : 0;
+  const skipped = !answer.trim();
   return {
     score,
-    feedback: "Offline scoring based on key-point coverage. Add your own AI key in AI settings for detailed feedback.",
+    feedback: skipped
+      ? "Skipped. Here is one way you could answer it."
+      : "Offline scoring based on key-point coverage. Add your own AI key in AI settings for detailed feedback.",
     strengths: hit.map((p) => `Covered: ${p}`),
-    improvements: points.filter((p) => !hit.includes(p)).map((p) => `Address: ${p}`),
-    modelAnswer: points.length ? `A strong answer covers: ${points.join("; ")}.` : "",
+    improvements: points.filter((p) => !hit.includes(p)).map((p) => `${skipped ? "Cover" : "Address"}: ${p}`),
+    modelAnswer: sampleAnswer(q, bg),
+    answerKind: "sample",
   };
 }
 

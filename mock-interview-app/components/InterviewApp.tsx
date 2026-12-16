@@ -1,13 +1,14 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import type { Evaluation, Level, Mode, Profile, Question, QuestionKind, Result, SetupOptions, TestCase } from "@/lib/types";
+import type { Background, Evaluation, Level, Mode, Profile, Question, QuestionKind, Result, SetupOptions, TestCase } from "@/lib/types";
 import { isRunnable, runTests, type RunOutcome } from "@/lib/runTests";
 import CodeEditor from "./CodeEditor";
 import { AISettingsButton } from "./AISettings";
 import { aiHeaders, openAISettings, useAISettings } from "@/lib/aiSettings";
 import { InterviewerPanel, InterviewerPicker, type Cue } from "./Interviewer";
 import { avatarById } from "@/lib/avatars";
+import { DEFAULT_PER_SKILL, MAX_PER_SKILL, MAX_QUESTIONS, questionTotal, usesSkillPlan } from "@/lib/plan";
 import {
   canSpeak,
   feedbackSpeech,
@@ -162,6 +163,9 @@ export default function InterviewApp() {
     focusSkills: [],
     kinds: ["technical", "behavioral", "coding"],
     codingCount: 1,
+    perSkill: false,
+    skillCounts: {},
+    behavioralCount: DEFAULT_PER_SKILL,
     interviewer: "business-f",
     voiceURI: "",
     speechRate: 1,
@@ -201,7 +205,7 @@ export default function InterviewApp() {
     setBusy(true);
     setError("");
     try {
-      const data = await post<{ questions: Question[]; source: string; reason?: string; warning?: string }>("/api/questions", {
+      const data = await post<{ questions: Question[]; source: string; reason?: string; warning?: string; note?: string }>("/api/questions", {
         profile,
         resumeText,
         options,
@@ -212,8 +216,8 @@ export default function InterviewApp() {
       const keyWarning = data.warning ? `Your API key didn't work (${data.warning.split(": ").slice(1).join(": ")}). Check it in AI settings.` : "";
       setNotice(
         data.source === "ai"
-          ? ""
-          : `Using the offline question bank, so questions are less tailored. ${keyWarning || data.reason || ""}`,
+          ? data.note || ""
+          : `Using the offline question bank, so questions are less tailored. ${keyWarning || data.reason || ""} ${data.note || ""}`.trim(),
       );
       setStep("session");
     } catch (e) {
@@ -265,6 +269,11 @@ export default function InterviewApp() {
           <SessionStep
             questions={questions}
             options={options}
+            background={
+              profile
+                ? { headline: profile.headline, skills: profile.skills.slice(0, 15), recentRole: profile.roles[0] && { title: profile.roles[0].title, company: profile.roles[0].company } }
+                : undefined
+            }
             notice={notice}
             onDone={(r) => {
               setResults(r);
@@ -610,6 +619,53 @@ function FocusPicker({ skills, value, onChange }: { skills: string[]; value: str
   );
 }
 
+/** Must stay within MAX_QUESTIONS (lib/plan.ts). */
+const QUESTION_COUNTS = [3, 5, 8, 10, 15, 20, 25, 30, 40, 50];
+
+/** Per-skill mode: a − / + counter for each focus skill, plus behavioral, with a live total. */
+function SkillCounts({ options, setOptions }: { options: SetupOptions; setOptions: (o: SetupOptions) => void }) {
+  const total = questionTotal(options);
+  const countOf = (skill: string | null) => (skill === null ? options.behavioralCount : (options.skillCounts[skill] ?? DEFAULT_PER_SKILL));
+  const setCount = (skill: string | null, n: number) =>
+    setOptions(skill === null ? { ...options, behavioralCount: n } : { ...options, skillCounts: { ...options.skillCounts, [skill]: n } });
+  const rows: (string | null)[] = [...options.focusSkills, ...(options.kinds.includes("behavioral") ? [null] : [])];
+  const step = "grid size-10 shrink-0 place-items-center rounded-control border border-border bg-surface text-lg font-semibold hover:bg-surface-2 disabled:opacity-40 disabled:hover:bg-surface";
+  return (
+    <fieldset>
+      <legend className="label">Questions per skill</legend>
+      <ul className="divide-y divide-border rounded-control border border-border">
+        {rows.map((skill) => {
+          const n = countOf(skill);
+          const name = skill ?? "Behavioral";
+          return (
+            <li key={name} className="flex items-center gap-3 px-3 py-2">
+              <span className={`min-w-0 flex-1 truncate text-sm ${n ? "font-medium" : "text-muted line-through"}`}>{name}</span>
+              <button type="button" className={step} aria-label={`Fewer ${name} questions`} disabled={n <= 0} onClick={() => setCount(skill, n - 1)}>
+                −
+              </button>
+              <output className="w-7 text-center text-sm font-semibold tabular-nums" aria-live="polite" aria-label={`${name} questions`}>
+                {n}
+              </output>
+              <button
+                type="button"
+                className={step}
+                aria-label={`More ${name} questions`}
+                disabled={n >= MAX_PER_SKILL || total >= MAX_QUESTIONS}
+                onClick={() => setCount(skill, n + 1)}
+              >
+                +
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="hint">
+        Total: <b className="text-fg">{total}</b> question{total === 1 ? "" : "s"} (up to {MAX_PER_SKILL} per skill, {MAX_QUESTIONS} in all). Set a skill to 0 to skip it.
+      </p>
+    </fieldset>
+  );
+}
+
 function SetupStep(props: {
   profile: Profile;
   options: SetupOptions;
@@ -622,7 +678,18 @@ function SetupStep(props: {
   const has = (k: QuestionKind) => options.kinds.includes(k);
   const hasQuestions = has("technical") || has("behavioral");
   const needsFocus = has("technical") || has("coding");
-  const total = (hasQuestions ? options.count : 0) + (has("coding") ? options.codingCount : 0);
+  const total = questionTotal(options) + (has("coding") ? options.codingCount : 0);
+  const aiReady = !!useAISettings()?.key;
+  const canPlan = has("technical") && options.focusSkills.length > 0;
+  const planOn = usesSkillPlan(options);
+  const bigSetHint =
+    questionTotal(options) > 20 ? (
+      <p className="hint">
+        {aiReady
+          ? "Large sets are written in batches, so preparing them takes a little longer."
+          : "Without your own AI key, the offline bank has about 20 questions, so you may get fewer."}
+      </p>
+    ) : null;
   return (
     <div className="space-y-5">
       <section className="card" aria-label="Your profile">
@@ -695,19 +762,42 @@ function SetupStep(props: {
 
         {needsFocus && <FocusPicker skills={profile.skills} value={options.focusSkills} onChange={(v) => set("focusSkills", v)} />}
 
+        {canPlan && (
+          <label className="flex cursor-pointer items-start gap-3 rounded-control border border-border p-3 hover:bg-surface-2">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-brand"
+              checked={options.perSkill}
+              onChange={(e) => set("perSkill", e.target.checked)}
+            />
+            <span className="text-sm">
+              <span className="font-medium">Set a count for each skill</span>
+              <span className="block text-xs text-muted">For example 10 React and 3 TypeScript. Your report then shows a score for each skill.</span>
+            </span>
+          </label>
+        )}
+
+        {planOn && (
+          <div>
+            <SkillCounts options={options} setOptions={setOptions} />
+            {bigSetHint}
+          </div>
+        )}
+
         <div className="grid gap-5 sm:grid-cols-2">
-          {hasQuestions && (
+          {hasQuestions && !planOn && (
             <div>
               <label htmlFor="count" className="label">
                 {has("technical") && has("behavioral") ? "Technical + behavioral questions" : has("technical") ? "Technical questions" : "Behavioral questions"}
               </label>
               <select id="count" className="field" value={options.count} onChange={(e) => set("count", Number(e.target.value))}>
-                {[3, 5, 8, 10, 15, 20].map((n) => (
+                {QUESTION_COUNTS.map((n) => (
                   <option key={n} value={n}>
                     {n} questions
                   </option>
                 ))}
               </select>
+              {bigSetHint}
             </div>
           )}
           {has("coding") && (
@@ -762,7 +852,7 @@ function SetupStep(props: {
         </details>
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
-          <button className="btn-primary w-full sm:w-auto" disabled={busy || !options.role.trim() || options.kinds.length === 0}>
+          <button className="btn-primary w-full sm:w-auto" disabled={busy || !options.role.trim() || options.kinds.length === 0 || total === 0}>
             {busy ? (
               <>
                 <Spinner /> Preparing your questions…
@@ -789,11 +879,14 @@ const STAR = ["Situation", "Task", "Action", "Result"];
 function SessionStep({
   questions,
   options,
+  background,
   notice,
   onDone,
 }: {
   questions: Question[];
   options: SetupOptions;
+  /** Sent with each answer so suggested answers fit this candidate. */
+  background?: Background;
   notice: string;
   onDone: (r: Result[]) => void;
 }) {
@@ -915,7 +1008,7 @@ function SessionStep({
               ),
         };
       }
-      const ev = await post<Evaluation>("/api/evaluate", { question: q, answer: value, role: options.role, level: options.level, tests });
+      const ev = await post<Evaluation>("/api/evaluate", { question: q, answer: value, role: options.role, level: options.level, tests, background });
       if (timedOut) ev.feedback = `Time's up. ${ev.feedback}`;
       setEvaluation(ev);
       dictation.stop();
@@ -1315,13 +1408,20 @@ function FeedbackBlock({ ev, code = false }: { ev: Evaluation; code?: boolean })
       {ev.improvements.filter(Boolean).length > 0 && <List title="To improve" items={ev.improvements.filter(Boolean)} tone="text-warning" />}
       {ev.modelAnswer && (
         <div>
-          <p className="font-semibold">{code ? "Reference solution" : "A strong answer"}</p>
+          <p className="font-semibold">
+            {code ? "Reference solution" : ev.answerKind === "improved" ? "Your answer, improved" : ev.answerKind === "sample" ? "How you could answer" : "A strong answer"}
+          </p>
           {code ? (
             <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded-control bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-100">
               <code>{ev.modelAnswer}</code>
             </pre>
           ) : (
-            <p className="text-muted">{ev.modelAnswer}</p>
+            <>
+              <blockquote className="mt-1.5 whitespace-pre-line border-l-2 border-brand/50 pl-3 leading-relaxed text-fg/85">
+                <Inline text={ev.modelAnswer} />
+              </blockquote>
+              {/\[[^\]]+\]/.test(ev.modelAnswer) && <p className="mt-1.5 text-xs text-muted">Fill the [brackets] with your own details.</p>}
+            </>
           )}
         </div>
       )}
@@ -1381,6 +1481,12 @@ function ReportStep({ results, onRetry, onReset }: { results: Result[]; onRetry:
   const avgSeconds = results.length ? Math.round(results.reduce((t, r) => t + r.secondsUsed, 0) / results.length) : 0;
   const timedOutCount = results.filter((r) => r.timedOut).length;
   const weak = [...results].sort((a, b) => a.evaluation.score - b.evaluation.score).slice(0, 3).filter((r) => r.evaluation.score < 4);
+  // Per-skill mode tags each technical question with its skill: score each one, weakest first.
+  const groups = new Map<string, Result[]>();
+  for (const r of results) if (r.question.skill) groups.set(r.question.skill, [...(groups.get(r.question.skill) ?? []), r]);
+  const bySkill = [...groups]
+    .map(([skill, rs]) => ({ skill, rs, score: avg(rs) }))
+    .sort((a, b) => a.score - b.score);
 
   return (
     <div className="space-y-5">
@@ -1408,6 +1514,32 @@ function ReportStep({ results, onRetry, onReset }: { results: Result[]; onRetry:
           </p>
         )}
       </section>
+
+      {bySkill.length > 0 && (
+        <section className="card" aria-labelledby="skills-title">
+          <h2 id="skills-title" className="mb-3 text-lg font-semibold">
+            Score by skill
+          </h2>
+          <ul className="space-y-3">
+            {bySkill.map(({ skill, rs, score }) => (
+              <li key={skill}>
+                <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">
+                  <span className="min-w-0 truncate font-medium">{skill}</span>
+                  <span className="shrink-0 text-muted">
+                    <b className="text-fg">{score.toFixed(1)}/5</b> · {rs.length} question{rs.length > 1 ? "s" : ""}
+                  </span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-surface-2" role="img" aria-label={`${skill}: ${Math.round((score / 5) * 100)}%`}>
+                  <div
+                    className={`h-full rounded-full ${score >= 3.75 ? "bg-success" : score >= 2.5 ? "bg-warning" : "bg-danger"}`}
+                    style={{ width: `${Math.max(4, (score / 5) * 100)}%` }}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {weak.length > 0 && (
         <section className="card" aria-labelledby="focus-title">
