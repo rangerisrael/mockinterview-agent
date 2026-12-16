@@ -8,6 +8,8 @@ import { AISettingsButton } from "./AISettings";
 import { aiHeaders, openAISettings, useAISettings } from "@/lib/aiSettings";
 import { InterviewerPanel, InterviewerPicker, type Cue } from "./Interviewer";
 import { avatarById } from "@/lib/avatars";
+import { describeAIProblem, type AIProblem } from "@/lib/aiErrors";
+import { notifyError, reportAI } from "@/lib/notify";
 import { DEFAULT_PER_SKILL, MAX_PER_SKILL, MAX_QUESTIONS, questionTotal, usesSkillPlan } from "@/lib/plan";
 import {
   canSpeak,
@@ -31,16 +33,26 @@ const STEPS: { id: Step; label: string }[] = [
   { id: "report", label: "Report" },
 ];
 
+/** Longest the browser waits for one of this app's API routes (the server gives up on the AI sooner). */
+const REQUEST_TIMEOUT_MS = 150_000;
+
 async function post<T>(url: string, body: BodyInit | object): Promise<T> {
   const isForm = body instanceof FormData;
-  const res = await fetch(url, {
-    method: "POST",
-    // The user's own AI key (if set) rides along in x-ai-* headers.
-    headers: isForm ? aiHeaders() : { "Content-Type": "application/json", ...aiHeaders() },
-    body: isForm ? body : JSON.stringify(body),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error ?? "Request failed");
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      // The user's own AI key (if set) rides along in x-ai-* headers.
+      headers: isForm ? aiHeaders() : { "Content-Type": "application/json", ...aiHeaders() },
+      body: isForm ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (e) {
+    const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+    throw new Error(timedOut ? "The server took too long to answer. Try again, or ask for fewer questions." : "Could not reach the server. Check your connection and try again.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error ?? `Request failed (${res.status})`);
   return data as T;
 }
 
@@ -194,7 +206,9 @@ export default function InterviewApp() {
       if (data.profile.headline) setOptions((o) => ({ ...o, role: data.profile.headline }));
       setStep("setup");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Upload failed");
+      const msg = e instanceof Error ? e.message : "Upload failed";
+      setError(msg);
+      notifyError("Couldn't read your resume", msg);
     } finally {
       setBusy(false);
     }
@@ -205,7 +219,7 @@ export default function InterviewApp() {
     setBusy(true);
     setError("");
     try {
-      const data = await post<{ questions: Question[]; source: string; reason?: string; warning?: string; note?: string }>("/api/questions", {
+      const data = await post<{ questions: Question[]; source: string; reason?: string; aiError?: AIProblem | null; note?: string }>("/api/questions", {
         profile,
         resumeText,
         options,
@@ -213,15 +227,20 @@ export default function InterviewApp() {
       if (!data.questions.length) throw new Error("No questions could be generated for these settings. Try adding another question type.");
       setQuestions(data.questions);
       setResults([]);
-      const keyWarning = data.warning ? `Your API key didn't work (${data.warning.split(": ").slice(1).join(": ")}). Check it in AI settings.` : "";
+      // A key problem pops up as a toast (with an AI settings button) and the banner says what it means here.
+      if (data.aiError) reportAI(data.aiError);
+      else if (data.source === "ai") reportAI(null);
+      const why = data.aiError ? `${describeAIProblem(data.aiError).title}.` : data.reason || "";
       setNotice(
         data.source === "ai"
-          ? data.note || ""
-          : `Using the offline question bank, so questions are less tailored. ${keyWarning || data.reason || ""} ${data.note || ""}`.trim(),
+          ? [data.aiError && `${describeAIProblem(data.aiError).title}.`, data.note].filter(Boolean).join(" ")
+          : `Using the offline question bank, so questions are less tailored. ${why} ${data.note || ""}`.trim(),
       );
       setStep("session");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not generate questions");
+      const msg = e instanceof Error ? e.message : "Could not generate questions";
+      setError(msg);
+      notifyError("Couldn't prepare your questions", msg);
     } finally {
       setBusy(false);
     }
@@ -1008,12 +1027,19 @@ function SessionStep({
               ),
         };
       }
-      const ev = await post<Evaluation>("/api/evaluate", { question: q, answer: value, role: options.role, level: options.level, tests, background });
+      const ev = await post<Evaluation & { aiError?: AIProblem | null }>("/api/evaluate", { question: q, answer: value, role: options.role, level: options.level, tests, background });
+      // Scored offline because the key failed: say why once (toasts are de-duplicated); clear it once the AI works again.
+      if (ev.aiError) reportAI(ev.aiError);
+      else if (ev.answerKind === "improved") reportAI(null);
+      delete ev.aiError;
       if (timedOut) ev.feedback = `Time's up. ${ev.feedback}`;
       setEvaluation(ev);
       dictation.stop();
       if (interviewer) say(feedbackSpeech(ev, isLast), { cue: isLast ? { kind: "handshake", key: Date.now() } : null });
       setResults((r) => [...r, { question: q, answer: value, evaluation: ev, secondsUsed, timedOut }]);
+    } catch (e) {
+      // The answer stays on screen, so the user can simply submit again.
+      notifyError("Couldn't score your answer", e instanceof Error ? e.message : "Please try submitting again.");
     } finally {
       setBusy(false);
     }

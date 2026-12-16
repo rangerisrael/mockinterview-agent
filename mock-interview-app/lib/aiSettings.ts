@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import type { AIProblem } from "./aiErrors";
 
 /**
  * The user's own AI key, kept only in this browser:
@@ -59,12 +60,14 @@ export function saveAISettings(s: AISettings) {
   localStorage.removeItem(STORAGE_KEY);
   sessionStorage.removeItem(STORAGE_KEY);
   (s.remember ? localStorage : sessionStorage).setItem(STORAGE_KEY, JSON.stringify({ ...s, key: cleanToken(s.key), model: cleanToken(s.model) }));
+  setAIProblem(null); // a new key gets a clean slate
   emit();
 }
 
 export function clearAISettings() {
   localStorage.removeItem(STORAGE_KEY);
   sessionStorage.removeItem(STORAGE_KEY);
+  setAIProblem(null);
   emit();
 }
 
@@ -88,6 +91,29 @@ export function useAISettings(): AISettings | null {
       };
     },
     read,
+    () => null,
+  );
+}
+
+/* ---------- Last AI problem (for the header badge) ---------- */
+
+let lastProblem: AIProblem | null = null;
+const problemListeners = new Set<() => void>();
+
+/** Records the latest AI problem (null = the key just worked). The header badge shows it. */
+export function setAIProblem(p: AIProblem | null) {
+  if (p === lastProblem || (p && lastProblem && p.kind === lastProblem.kind && p.provider === lastProblem.provider)) return;
+  lastProblem = p;
+  problemListeners.forEach((l) => l());
+}
+
+export function useAIProblem(): AIProblem | null {
+  return useSyncExternalStore(
+    (cb) => {
+      problemListeners.add(cb);
+      return () => problemListeners.delete(cb);
+    },
+    () => lastProblem,
     () => null,
   );
 }

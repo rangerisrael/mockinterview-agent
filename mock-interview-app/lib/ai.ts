@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
+import { classifyAIError, type AIErrorKind, type AIProblem } from "./aiErrors";
 
 /**
  * AI providers. Only the user's own key is used: entered in the app's AI settings and sent with
@@ -71,14 +72,52 @@ function userCandidate(req: Request): Candidate | null {
   return { def, key, model: model && /^[\w.\-/:]{1,100}$/.test(model) ? model : undefined };
 }
 
-async function callAnthropic(c: Candidate, system: string, user: string, maxTokens: number): Promise<string> {
-  const res = await new Anthropic({ apiKey: c.key }).messages.create({
-    model: c.model || c.def.defaultModel!,
-    max_tokens: maxTokens,
-    system,
-    messages: [{ role: "user", content: user }],
-  });
-  return res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+/** A provider failure sorted into a kind the user can act on (see lib/aiErrors). */
+export class AIError extends Error {
+  constructor(
+    readonly kind: AIErrorKind,
+    message: string,
+    readonly retryAfter?: number,
+  ) {
+    super(message);
+  }
+}
+
+/** Builds an AIError from a failed HTTP response, reading the provider's error text. */
+async function errorFrom(res: Response, what: string): Promise<AIError> {
+  const body = (await res.text().catch(() => "")).slice(0, 600);
+  const { kind, retryAfter } = classifyAIError(res.status, body, res.headers.get("retry-after"));
+  const reason = body.match(/"message"\s*:\s*"([^"]{1,160})/)?.[1] ?? "";
+  return new AIError(kind, `${what} failed (${res.status})${reason ? `: ${reason}` : ""}`, retryAfter);
+}
+
+/** fetch with a hard time limit, so a stuck provider can't hang the request. */
+async function fetchWithin(ms: number, url: string, init: RequestInit = {}): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+  } catch (e) {
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new AIError("timeout", `no answer within ${Math.round(ms / 1000)}s`);
+    throw new AIError("unavailable", `could not reach the provider (${e instanceof Error ? e.message.slice(0, 80) : "network error"})`);
+  }
+}
+
+async function callAnthropic(c: Candidate, system: string, user: string, maxTokens: number, timeoutMs: number): Promise<string> {
+  try {
+    // Retries are handled by aiFor, so the SDK's own are off.
+    const res = await new Anthropic({ apiKey: c.key, timeout: timeoutMs, maxRetries: 0 }).messages.create({
+      model: c.model || c.def.defaultModel!,
+      max_tokens: maxTokens,
+      system,
+      messages: [{ role: "user", content: user }],
+    });
+    return res.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+  } catch (e) {
+    const err = e as { status?: number; message?: string; name?: string; headers?: Headers | Record<string, string> };
+    if (/timeout/i.test(err.name ?? "") || /timed out/i.test(err.message ?? "")) throw new AIError("timeout", `no answer within ${Math.round(timeoutMs / 1000)}s`);
+    const retryHeader = err.headers instanceof Headers ? err.headers.get("retry-after") : err.headers?.["retry-after"];
+    const { kind, retryAfter } = classifyAIError(err.status, err.message ?? "", retryHeader);
+    throw new AIError(kind, `request failed${err.status ? ` (${err.status})` : ""}: ${(err.message ?? "").slice(0, 160)}`, retryAfter);
+  }
 }
 
 /** Chat-capable models for each provider (drops embeddings, audio, image, moderation, etc.). */
@@ -94,10 +133,13 @@ const CHAT_FILTER: Record<ProviderId, (id: string) => boolean> = {
 async function listModels(c: Candidate): Promise<string[]> {
   const res =
     c.def.id === "anthropic"
-      ? await fetch("https://api.anthropic.com/v1/models?limit=100", { headers: { "x-api-key": c.key, "anthropic-version": "2023-06-01" } })
-      : await fetch(`${c.def.baseUrl}/models`, { headers: { Authorization: `Bearer ${c.key}` } });
-  // Gemini and xAI answer a bad key with 400, others with 401/403.
-  if (!res.ok) throw new Error(`${[400, 401, 403].includes(res.status) ? "invalid API key" : "could not list models"} (${res.status})`);
+      ? await fetchWithin(15_000, "https://api.anthropic.com/v1/models?limit=100", { headers: { "x-api-key": c.key, "anthropic-version": "2023-06-01" } })
+      : await fetchWithin(15_000, `${c.def.baseUrl}/models`, { headers: { Authorization: `Bearer ${c.key}` } });
+  if (!res.ok) {
+    const err = await errorFrom(res, "listing models");
+    // Gemini and xAI answer a bad key with a plain 400.
+    throw res.status === 400 && err.kind === "failed" ? new AIError("invalid_key", err.message) : err;
+  }
   const data = (await res.json()) as { data?: { id: string }[] };
   const ids = (data.data ?? []).map((m) => m.id.replace(/^models\//, "")).filter(CHAT_FILTER[c.def.id]);
   return [...new Set(ids)].sort((a, b) => versionOf(b) - versionOf(a) || a.localeCompare(b));
@@ -113,7 +155,7 @@ function resolveModel(c: Candidate): Promise<string> {
   if (!cached) {
     cached = (async () => {
       const model = c.def.pickModel?.(await listModels(c));
-      if (!model) throw new Error("no suitable model found; enter a model name");
+      if (!model) throw new AIError("model", "no suitable model found; enter a model name");
       return model;
     })();
     cached.catch(() => modelCache.delete(c.def.id)); // retry discovery next time
@@ -122,10 +164,10 @@ function resolveModel(c: Candidate): Promise<string> {
   return cached;
 }
 
-async function callOpenAICompat(c: Candidate, system: string, user: string, maxTokens: number): Promise<{ text: string; model: string }> {
+async function callOpenAICompat(c: Candidate, system: string, user: string, maxTokens: number, timeoutMs: number): Promise<{ text: string; model: string }> {
   const model = await resolveModel(c);
   const send = (jsonMode: boolean) =>
-    fetch(`${c.def.baseUrl}/chat/completions`, {
+    fetchWithin(timeoutMs, `${c.def.baseUrl}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${c.key}` },
       body: JSON.stringify({
@@ -139,12 +181,14 @@ async function callOpenAICompat(c: Candidate, system: string, user: string, maxT
       }),
     });
   let res = await send(true);
-  // Some models reject JSON mode; retry once without it (the prompt still asks for JSON).
-  if (res.status === 400) res = await send(false);
-  if (!res.ok) {
-    const why = res.status === 401 || res.status === 403 ? "invalid API key" : res.status === 429 ? "rate limit or quota exceeded" : "request failed";
-    throw new Error(`${why} (${res.status}, model ${model})`);
+  if (res.status === 400) {
+    // Some models reject JSON mode; retry once without it (the prompt still asks for JSON).
+    // A 400 can also be a bad key (Gemini, xAI): don't retry that.
+    const err = await errorFrom(res, `model ${model}`);
+    if (err.kind !== "failed") throw err;
+    res = await send(false);
   }
+  if (!res.ok) throw await errorFrom(res, `model ${model}`);
   const data = await res.json();
   return { text: data.choices?.[0]?.message?.content ?? "", model };
 }
@@ -159,54 +203,103 @@ function parseJson<T>(text: string, schema: z.ZodType<T>): T {
 export interface AI {
   /** True when the request carries the user's own key. */
   available: boolean;
-  /** Calls candidates in order until one returns valid JSON; throws with all errors otherwise. */
+  /** Asks the model for JSON matching `schema`. Throws (often an AIError) if it can't. */
   askJson<T>(system: string, user: string, schema: z.ZodType<T>, maxTokens?: number): Promise<T>;
-  /** Failures of the user's own key during this request (e.g. "Gemini (your key): invalid API key"). */
-  userKeyErrors: string[];
+  /**
+   * The most serious provider problem seen during this request (key rejected, quota used up,
+   * rate limited, ...), for the browser to explain. Null if every call worked.
+   */
+  readonly problem: AIProblem | null;
   /** Sends a tiny request with the user's key; reports the model used and the models available. */
   test(): Promise<{ provider: string; model: string; models: string[] }>;
 }
 
-/** AI client for one request, using only the user's own key from the request headers. */
-export function aiFor(req: Request): AI {
-  const user = userCandidate(req);
-  const candidates = user ? [user] : [];
+/** Longest single provider call. */
+const CALL_TIMEOUT_MS = 60_000;
+/** Longest wait for a rate limit to clear before retrying; longer limits are reported instead. */
+const MAX_RATE_WAIT_S = 20;
+/** Problems that will fail every later call in the same request too, so later calls stop at once. */
+const FATAL: AIErrorKind[] = ["invalid_key", "quota", "model", "rate_limit", "unavailable"];
+/** Which problem to report when several happen: the one the user most needs to act on. */
+const SEVERITY: AIErrorKind[] = ["invalid_key", "quota", "model", "rate_limit", "unavailable", "timeout", "failed"];
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * AI client for one request, using only the user's own key from the request headers.
+ * `budgetMs` caps the whole request: once it is spent, further calls fail fast as timeouts, so a
+ * slow or stuck provider can't keep the user waiting (the routes then use the offline bank).
+ */
+export function aiFor(req: Request, { budgetMs = 110_000 }: { budgetMs?: number } = {}): AI {
+  const user = userCandidate(req);
+  const started = Date.now();
+  const remaining = () => budgetMs - (Date.now() - started);
+  let problem: AIProblem | null = null;
+  let blocked: AIError | null = null;
+
+  const note = (e: unknown) => {
+    const err = e instanceof AIError ? e : new AIError("failed", e instanceof Error ? e.message : String(e));
+    const p: AIProblem = { kind: err.kind, provider: user?.def.name ?? "", detail: err.message.slice(0, 200), retryAfter: err.retryAfter };
+    if (!problem || SEVERITY.indexOf(p.kind) < SEVERITY.indexOf(problem.kind)) problem = p;
+    if (FATAL.includes(err.kind)) blocked ??= err;
+    console.error(`[ai] ${p.provider} (user key) ${p.kind}: ${p.detail}`);
+    return err;
+  };
+
+  /** One call, retried on a short rate limit (waiting as told) or a passing provider hiccup. */
   async function once(c: Candidate, system: string, userMsg: string, maxTokens: number) {
-    if (c.def.id === "anthropic") return { text: await callAnthropic(c, system, userMsg, maxTokens), model: c.model || c.def.defaultModel! };
-    return callOpenAICompat(c, system, userMsg, maxTokens);
+    for (let attempt = 0; ; attempt++) {
+      if (blocked) throw blocked;
+      const left = remaining();
+      if (left < 3_000) throw new AIError("timeout", "time budget for this request used up");
+      const timeout = Math.min(CALL_TIMEOUT_MS, left);
+      try {
+        if (c.def.id === "anthropic") return { text: await callAnthropic(c, system, userMsg, maxTokens, timeout), model: c.model || c.def.defaultModel! };
+        return await callOpenAICompat(c, system, userMsg, maxTokens, timeout);
+      } catch (e) {
+        if (!(e instanceof AIError) || attempt >= 2) throw e;
+        const wait =
+          e.kind === "rate_limit" && (e.retryAfter ?? 3) <= MAX_RATE_WAIT_S
+            ? ((e.retryAfter ?? 3) + 0.5) * 1000
+            : e.kind === "unavailable" && attempt === 0
+              ? 1_500
+              : -1;
+        if (wait < 0 || wait > remaining() - 5_000) throw e;
+        await sleep(wait);
+      }
+    }
   }
 
-  const userKeyErrors: string[] = [];
   return {
-    available: candidates.length > 0,
-    userKeyErrors,
+    available: !!user,
+    get problem() {
+      return problem;
+    },
     async askJson<T>(system: string, userMsg: string, schema: z.ZodType<T>, maxTokens = 4096) {
+      if (!user) throw new Error("No AI API key configured.");
       const sys = `${system}\nRespond with a single valid JSON object only, no markdown fences, no commentary.`;
-      if (!candidates.length) throw new Error("No AI API key configured.");
-      const errors: string[] = [];
-      for (const c of candidates) {
-        try {
-          return parseJson((await once(c, sys, userMsg, maxTokens)).text, schema);
-        } catch (e) {
-          const msg = (e instanceof Error ? e.message : String(e)).slice(0, 200);
-          const label = `${c.def.name} (your key)`;
-          errors.push(`${label}: ${msg}`);
-          if (!userKeyErrors.length) userKeyErrors.push(`${label}: ${msg}`);
-          console.error(`[ai] ${label} failed, trying next:`, msg);
-        }
+      let text: string;
+      try {
+        text = (await once(user, sys, userMsg, maxTokens)).text;
+      } catch (e) {
+        throw note(e);
       }
-      throw new Error(errors.join(" | "));
+      // A reply that isn't the JSON we asked for is not the key's fault: don't block later calls.
+      return parseJson(text, schema);
     },
     async test() {
       if (!user) throw new Error("No key provided.");
-      const models = await listModels(user).catch((e: Error) => {
-        if (/invalid API key/.test(e.message)) throw e;
-        return [] as string[];
-      });
-      const { text, model } = await once(user, 'Reply with the JSON object {"ok":true} only.', "ping", 300);
-      if (!text.includes("ok")) throw new Error("Unexpected reply from the model.");
-      return { provider: user.def.name, model, models };
+      try {
+        const models = await listModels(user).catch((e: unknown) => {
+          if (e instanceof AIError && e.kind !== "failed" && e.kind !== "unavailable") throw e;
+          return [] as string[];
+        });
+        const { text, model } = await once(user, 'Reply with the JSON object {"ok":true} only.', "ping", 300);
+        if (!text.includes("ok")) throw new AIError("failed", "Unexpected reply from the model.");
+        return { provider: user.def.name, model, models };
+      } catch (e) {
+        throw note(e);
+      }
     },
   };
 }

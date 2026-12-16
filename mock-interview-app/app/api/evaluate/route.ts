@@ -13,7 +13,8 @@ const EvalSchema = z.object({
 });
 
 export async function POST(req: Request) {
-  const ai = aiFor(req);
+  // Feedback should feel quick: give up on the AI after 45s and score offline instead.
+  const ai = aiFor(req, { budgetMs: 45_000 });
   const { question, answer, role, level, tests, background } = (await req.json()) as {
     question: Question;
     answer: string;
@@ -51,7 +52,7 @@ export async function POST(req: Request) {
         /* fall through */
       }
     }
-    return NextResponse.json(fallbackEvaluateCoding(question, answer, tests));
+    return NextResponse.json({ ...fallbackEvaluateCoding(question, answer, tests), aiError: ai.problem });
   }
 
   if (question.type === "mcq") {
@@ -111,7 +112,8 @@ export async function POST(req: Request) {
       /* fall through */
     }
   }
-  return NextResponse.json(fallbackEvaluate(question, answer, background));
+  // aiError tells the browser why the AI wasn't used (e.g. quota used up), so it can say so.
+  return NextResponse.json({ ...fallbackEvaluate(question, answer, background), aiError: ai.problem });
 }
 
 /** How a suggested answer should sound: like a real person talking in an interview, not notes. */
