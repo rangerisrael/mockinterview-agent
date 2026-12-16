@@ -14,6 +14,7 @@ npm run dev                  # http://localhost:3000
 
 - **Users bring their own key; server keys are never used.** The header's **AI** / **Add AI key** button (or the banner on the upload screen) opens *AI settings*. Pick a provider (Gemini and Groq have free tiers), paste a key, **Test key**, pick a model (or Automatic), **Save**. `.env*` AI keys are ignored, so nobody can run on the app owner's key.
 - The key is stored only in the browser (sessionStorage, or localStorage with "Remember on this device"), sent to this app's API routes in `x-ai-provider` / `x-ai-key` / `x-ai-model` headers, forwarded to the provider, and never stored or logged on the server.
+- The key and model are cleaned to visible ASCII (`cleanToken` in `lib/aiSettings.ts`) when saved, tested and sent. Phone keyboards and copy-paste can add invisible characters (zero-width or non-breaking spaces, line breaks). `fetch()` then fails with "String contains non ISO-8859-1 code point". Keys saved before this fix are cleaned when they are sent.
 - **Test key** (`POST /api/ai-check`) makes a tiny request and returns the chat models the key can use (embeddings, audio, image models filtered out), which fill the Model dropdown.
 - **Automatic model:** OpenAI `gpt-4o-mini`, Claude `claude-sonnet-5-5`; Gemini/Groq/xAI pick from their `/models` list (Gemini: newest stable flash; Groq: `llama-3.3-70b-versatile` if available).
 - If the user's key fails (invalid, quota), the session falls back to the offline bank and shows why.
