@@ -5,6 +5,7 @@ import {
   OPEN_AI_SETTINGS,
   PROVIDER_INFO,
   aiHeaders,
+  cleanToken,
   clearAISettings,
   maskKey,
   saveAISettings,
@@ -82,7 +83,7 @@ function AISettingsDialog({ onClose }: { onClose: () => void }) {
   async function test() {
     setStatus({ kind: "testing" });
     try {
-      const res = await fetch("/api/ai-check", { method: "POST", headers: aiHeaders({ ...form, key: form.key.trim(), model: form.model.trim() }) });
+      const res = await fetch("/api/ai-check", { method: "POST", headers: aiHeaders(form) });
       const d = await res.json();
       if (d.ok) {
         setStatus({ kind: "ok", text: `Connected to ${d.provider}. ${d.models?.length ? `${d.models.length} models available.` : ""}` });
@@ -108,7 +109,7 @@ function AISettingsDialog({ onClose }: { onClose: () => void }) {
         className="space-y-5 p-5 sm:p-6"
         onSubmit={(e) => {
           e.preventDefault();
-          if (form.key.trim()) saveAISettings(form);
+          if (cleanToken(form.key)) saveAISettings(form);
           onClose();
         }}
       >

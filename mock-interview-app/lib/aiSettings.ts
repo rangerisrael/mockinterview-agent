@@ -48,10 +48,17 @@ function emit() {
   listeners.forEach((l) => l());
 }
 
+/**
+ * API keys and model ids are plain printable ASCII. Mobile keyboards and copy-paste often add
+ * invisible characters (zero-width spaces, non-breaking spaces, smart quotes, line breaks), and
+ * fetch() refuses any header value outside ISO-8859-1. Keep only visible ASCII.
+ */
+export const cleanToken = (v: string) => v.replace(/[^\x21-\x7E]/g, "");
+
 export function saveAISettings(s: AISettings) {
   localStorage.removeItem(STORAGE_KEY);
   sessionStorage.removeItem(STORAGE_KEY);
-  (s.remember ? localStorage : sessionStorage).setItem(STORAGE_KEY, JSON.stringify({ ...s, key: s.key.trim(), model: s.model.trim() }));
+  (s.remember ? localStorage : sessionStorage).setItem(STORAGE_KEY, JSON.stringify({ ...s, key: cleanToken(s.key), model: cleanToken(s.model) }));
   emit();
 }
 
@@ -63,8 +70,11 @@ export function clearAISettings() {
 
 /** Headers that carry the user's key to this app's API routes. */
 export function aiHeaders(s: AISettings | null = read()): Record<string, string> {
-  if (!s?.key) return {};
-  return { "x-ai-provider": s.provider, "x-ai-key": s.key, ...(s.model ? { "x-ai-model": s.model } : {}) };
+  // Cleaned here too, so keys saved before this fix (with hidden characters) still work.
+  const key = cleanToken(s?.key ?? "");
+  if (!s || !key) return {};
+  const model = cleanToken(s.model ?? "");
+  return { "x-ai-provider": cleanToken(s.provider), "x-ai-key": key, ...(model ? { "x-ai-model": model } : {}) };
 }
 
 export function useAISettings(): AISettings | null {
