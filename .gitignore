@@ -1,0 +1,26 @@
+# Personal data: uploaded resumes and generated interview output stay local
+uploads/*
+output/*
+!uploads/.gitkeep
+!output/.gitkeep
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+.next/
+out/
+.vercel/
+*.tsbuildinfo
+next-env.d.ts
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Local Claude Code settings
+.claude/settings.local.json

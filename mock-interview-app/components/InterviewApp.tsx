@@ -1,0 +1,1318 @@
+"use client";
+
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { Evaluation, Level, Mode, Profile, Question, QuestionKind, Result, SetupOptions, TestCase } from "@/lib/types";
+import { isRunnable, runTests, type RunOutcome } from "@/lib/runTests";
+import CodeEditor from "./CodeEditor";
+import { AISettingsButton } from "./AISettings";
+import { aiHeaders, openAISettings, useAISettings } from "@/lib/aiSettings";
+
+type Step = "upload" | "setup" | "session" | "report";
+
+const STEPS: { id: Step; label: string }[] = [
+  { id: "upload", label: "Resume" },
+  { id: "setup", label: "Setup" },
+  { id: "session", label: "Interview" },
+  { id: "report", label: "Report" },
+];
+
+async function post<T>(url: string, body: BodyInit | object): Promise<T> {
+  const isForm = body instanceof FormData;
+  const res = await fetch(url, {
+    method: "POST",
+    // The user's own AI key (if set) rides along in x-ai-* headers.
+    headers: isForm ? aiHeaders() : { "Content-Type": "application/json", ...aiHeaders() },
+    body: isForm ? body : JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error ?? "Request failed");
+  return data as T;
+}
+
+const scoreTone = (score: number) =>
+  score >= 4 ? "text-success bg-success/10" : score >= 2.5 ? "text-warning bg-warning/10" : "text-danger bg-danger/10";
+
+function Spinner() {
+  return (
+    <svg className="size-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" opacity="0.25" />
+      <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Splits a prompt into a title and any fenced code / extra paragraphs that follow it. */
+function parsePrompt(prompt: string): { title: string; blocks: { kind: "code" | "text"; value: string }[] } {
+  const parts = prompt.split(/```[\w+-]*\n?([\s\S]*?)```/g);
+  const blocks: { kind: "code" | "text"; value: string }[] = [];
+  parts.forEach((p, k) => {
+    const value = k % 2 ? p.replace(/\n$/, "") : p.trim();
+    if (value) blocks.push({ kind: k % 2 ? "code" : "text", value });
+  });
+  const first = blocks[0]?.kind === "text" ? blocks.shift()!.value : "";
+  return { title: first || prompt.replace(/```[\s\S]*?```/g, "").trim() || "Question", blocks };
+}
+
+/** Renders `inline code` spans. */
+function Inline({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/`([^`]+)`/g).map((t, k) =>
+        k % 2 ? (
+          <code key={k} className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[0.9em]">
+            {t}
+          </code>
+        ) : (
+          t
+        ),
+      )}
+    </>
+  );
+}
+
+/* ---------- Privacy: resume details are blurred until the user reveals them ---------- */
+const PrivacyContext = createContext<{ shown: boolean; toggle: () => void }>({ shown: false, toggle: () => {} });
+
+function EyeIcon({ open }: { open: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {open ? (
+        <>
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+          <circle cx="12" cy="12" r="3" />
+        </>
+      ) : (
+        <>
+          <path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22" />
+          <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+/** Blurs its content while resume details are hidden. Content is also hidden from screen readers. */
+function Private({
+  children,
+  label = "Hidden",
+  className = "",
+  block = false,
+}: {
+  children: ReactNode;
+  label?: string;
+  className?: string;
+  block?: boolean;
+}) {
+  const { shown } = useContext(PrivacyContext);
+  const Tag = block ? "div" : "span";
+  if (shown) return <Tag className={className}>{children}</Tag>;
+  return (
+    <Tag className={`relative ${className}`}>
+      <Tag aria-hidden="true" className="pointer-events-none select-none blur-[6px]">
+        {children}
+      </Tag>
+      <span className="sr-only">{label}</span>
+    </Tag>
+  );
+}
+
+function PrivacyToggle({ compact = false }: { compact?: boolean }) {
+  const { shown, toggle } = useContext(PrivacyContext);
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-pressed={shown}
+      title={shown ? "Hide resume details" : "Show resume details"}
+      className={compact ? "btn-secondary px-3!" : "btn-secondary min-h-9! px-3! text-xs"}
+    >
+      <EyeIcon open={!shown} />
+      <span className={compact ? "sr-only sm:not-sr-only" : ""}>{shown ? "Hide resume" : "Show resume"}</span>
+    </button>
+  );
+}
+
+/* ---------- Shell ---------- */
+export default function InterviewApp() {
+  const [step, setStep] = useState<Step>("upload");
+  const [showPrivate, setShowPrivate] = useState(false);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [resumeText, setResumeText] = useState("");
+  const [options, setOptions] = useState<SetupOptions>({
+    role: "Full-Stack Developer",
+    level: "mid",
+    mode: "both",
+    count: 10,
+    jobDescription: "",
+    timePerQuestion: 120,
+    focusSkills: [],
+    kinds: ["technical", "behavioral", "coding"],
+    codingCount: 1,
+  });
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [results, setResults] = useState<Result[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  const reset = () => {
+    setStep("upload");
+    setProfile(null);
+    setQuestions([]);
+    setResults([]);
+    setError("");
+  };
+
+  async function handleUpload(form: FormData) {
+    setBusy(true);
+    setError("");
+    try {
+      const data = await post<{ profile: Profile; resumeText: string }>("/api/resume", form);
+      setProfile(data.profile);
+      setResumeText(data.resumeText);
+      if (data.profile.headline) setOptions((o) => ({ ...o, role: data.profile.headline }));
+      setStep("setup");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startSession() {
+    if (!profile) return;
+    setBusy(true);
+    setError("");
+    try {
+      const data = await post<{ questions: Question[]; source: string; reason?: string; warning?: string }>("/api/questions", {
+        profile,
+        resumeText,
+        options,
+      });
+      if (!data.questions.length) throw new Error("No questions could be generated for these settings. Try adding another question type.");
+      setQuestions(data.questions);
+      setResults([]);
+      const keyWarning = data.warning ? `Your API key didn't work (${data.warning.split(": ").slice(1).join(": ")}). Check it in AI settings.` : "";
+      setNotice(
+        data.source === "ai"
+          ? ""
+          : `Using the offline question bank, so questions are less tailored. ${keyWarning || data.reason || ""}`,
+      );
+      setStep("session");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not generate questions");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <PrivacyContext.Provider value={{ shown: showPrivate, toggle: () => setShowPrivate((v) => !v) }}>
+    <div className="flex min-h-dvh flex-col">
+      <header className="border-b border-border bg-surface/80 backdrop-blur print:hidden">
+        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <span className="grid size-9 place-items-center rounded-control bg-brand text-on-brand" aria-hidden="true">
+              <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+            </span>
+            <span className="text-base font-bold tracking-tight sm:text-lg">Mock Interview</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <AISettingsButton />
+            <PrivacyToggle compact />
+            {step !== "upload" && (
+              <button className="btn-secondary" onClick={reset}>
+                Start over
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main id="main" className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
+        <Stepper current={step} />
+
+        {error && (
+          <p role="alert" className="mb-4 rounded-control border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
+            {error}
+          </p>
+        )}
+
+        {step === "upload" && <UploadStep busy={busy} onSubmit={handleUpload} />}
+        {step === "setup" && profile && (
+          <SetupStep profile={profile} options={options} setOptions={setOptions} busy={busy} onStart={startSession} />
+        )}
+        {step === "session" && (
+          <SessionStep
+            questions={questions}
+            options={options}
+            notice={notice}
+            onDone={(r) => {
+              setResults(r);
+              setStep("report");
+            }}
+          />
+        )}
+        {step === "report" && <ReportStep results={results} onRetry={() => setStep("setup")} onReset={reset} />}
+      </main>
+
+      <footer className="px-4 py-6 text-center text-xs text-muted print:hidden">
+        Your resume is processed only to generate questions and is not stored.
+      </footer>
+    </div>
+    </PrivacyContext.Provider>
+  );
+}
+
+function Stepper({ current }: { current: Step }) {
+  const idx = STEPS.findIndex((s) => s.id === current);
+  return (
+    <nav aria-label="Progress" className="mb-6 print:hidden">
+      <ol className="flex items-center gap-2">
+        {STEPS.map((s, n) => {
+          const done = n < idx;
+          const active = n === idx;
+          return (
+            <li key={s.id} className="flex flex-1 items-center gap-2" aria-current={active ? "step" : undefined}>
+              <span
+                className={`grid size-7 shrink-0 place-items-center rounded-full text-xs font-semibold ${
+                  done ? "bg-success text-on-brand" : active ? "bg-brand text-on-brand" : "bg-surface-2 text-muted"
+                }`}
+              >
+                {done ? "✓" : n + 1}
+              </span>
+              <span className={`hidden text-sm sm:inline ${active ? "font-semibold" : "text-muted"}`}>{s.label}</span>
+              {n < STEPS.length - 1 && <span className={`h-0.5 flex-1 rounded ${done ? "bg-success" : "bg-border"}`} aria-hidden="true" />}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="mt-2 text-sm font-medium sm:hidden">
+        Step {idx + 1} of {STEPS.length}: {STEPS[idx].label}
+      </p>
+    </nav>
+  );
+}
+
+/* ---------- Upload ---------- */
+const MAX_BYTES = 5 * 1024 * 1024;
+
+function UploadStep({ busy, onSubmit }: { busy: boolean; onSubmit: (f: FormData) => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [text, setText] = useState("");
+  const [drag, setDrag] = useState(false);
+  const [fileError, setFileError] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const ai = useAISettings();
+
+  function accept(f: File | null | undefined) {
+    setFileError("");
+    if (!f) return;
+    if (!/\.(pdf|docx|txt)$/i.test(f.name)) return setFileError("Please choose a PDF, DOCX or TXT file.");
+    if (f.size > MAX_BYTES) return setFileError("That file is larger than 5 MB.");
+    setFile(f);
+  }
+
+  return (
+    <form
+      className="card space-y-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const fd = new FormData();
+        if (file) fd.set("file", file);
+        fd.set("text", text);
+        onSubmit(fd);
+      }}
+    >
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Practice the interview before the real one</h1>
+        <p className="mt-2 text-muted">
+          Upload your resume and get technical and behavioral questions based on your own experience, with scored feedback.
+        </p>
+      </div>
+
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDrag(true);
+        }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDrag(false);
+          accept(e.dataTransfer.files?.[0]);
+        }}
+        className={`rounded-card border-2 border-dashed p-6 text-center transition-colors sm:p-10 ${
+          drag ? "border-brand bg-brand/5" : "border-border"
+        }`}
+      >
+        {file ? (
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <span className="badge max-w-full truncate text-fg!">
+              📄 <Private label="File name hidden">{file.name}</Private>
+            </span>
+            <button
+              type="button"
+              className="min-h-11 px-2 text-sm font-medium text-brand underline underline-offset-2"
+              onClick={() => {
+                setFile(null);
+                if (inputRef.current) inputRef.current.value = "";
+              }}
+            >
+              Remove
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="font-medium">Drag and drop your resume here</p>
+            <p className="mt-1 text-sm text-muted">PDF, DOCX or TXT, up to 5 MB</p>
+          </>
+        )}
+        <input
+          ref={inputRef}
+          id="resume-file"
+          type="file"
+          accept=".pdf,.docx,.txt"
+          className="peer sr-only"
+          onChange={(e) => accept(e.target.files?.[0])}
+        />
+        {!file && (
+          <label
+            htmlFor="resume-file"
+            className="btn-secondary mt-4 cursor-pointer peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--ring)]"
+          >
+            Browse files
+          </label>
+        )}
+      </div>
+      {fileError && (
+        <p role="alert" className="text-sm text-danger">
+          {fileError}
+        </p>
+      )}
+
+      <details>
+        <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium text-brand">Or paste your resume text instead</summary>
+        <label htmlFor="resume-text" className="label mt-1">
+          Resume text
+        </label>
+        <textarea
+          id="resume-text"
+          className="field h-36"
+          placeholder="Paste your resume here…"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </details>
+
+      {!ai?.key && (
+        <div className="flex flex-col gap-3 rounded-control border border-brand/30 bg-brand/5 p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
+          <p>
+            <b>Add your own AI key</b> for questions tailored to your resume and detailed feedback.{" "}
+            <span className="text-muted">Gemini and Groq have free tiers. Without a key, a built-in question bank is used.</span>
+          </p>
+          <button type="button" className="btn-secondary shrink-0" onClick={openAISettings}>
+            Add AI key
+          </button>
+        </div>
+      )}
+
+      <button className="btn-primary w-full sm:w-auto" disabled={busy || (!file && text.trim().length < 50)}>
+        {busy ? (
+          <>
+            <Spinner /> Reading your resume…
+          </>
+        ) : (
+          "Continue"
+        )}
+      </button>
+    </form>
+  );
+}
+
+/* ---------- Setup ---------- */
+function Segmented<T extends string>({
+  legend,
+  value,
+  options,
+  onChange,
+}: {
+  legend: string;
+  value: T;
+  options: { value: T; label: string; hint?: string }[];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <fieldset>
+      <legend className="label">{legend}</legend>
+      <div className={`grid gap-2 ${options.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+        {options.map((o) => (
+          <label
+            key={o.value}
+            className={`flex min-h-11 cursor-pointer flex-col justify-center rounded-control border px-3.5 py-2.5 text-sm transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--ring)] ${
+              value === o.value ? "border-brand bg-brand/10" : "border-border bg-surface hover:bg-surface-2"
+            }`}
+          >
+            <input type="radio" name={legend} className="sr-only" checked={value === o.value} onChange={() => onChange(o.value)} />
+            <span className="font-medium">{o.label}</span>
+            {o.hint && <span className="text-xs text-muted">{o.hint}</span>}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+const KINDS: { value: QuestionKind; label: string; hint: string; icon: string }[] = [
+  { value: "technical", label: "Technical", hint: "Concepts, scenarios, system design", icon: "⚙️" },
+  { value: "behavioral", label: "Behavioral", hint: "STAR stories about your experience", icon: "💬" },
+  { value: "coding", label: "Coding", hint: "Write code and run tests", icon: "⌨️" },
+];
+
+function KindPicker({ value, onChange }: { value: QuestionKind[]; onChange: (v: QuestionKind[]) => void }) {
+  const toggle = (k: QuestionKind) =>
+    onChange(value.includes(k) ? value.filter((x) => x !== k) : KINDS.map((x) => x.value).filter((x) => x === k || value.includes(x)));
+  return (
+    <fieldset>
+      <legend className="label">Question types</legend>
+      <p className="hint mt-0! mb-2.5">Pick one or more. Choose only Coding for a pure coding round.</p>
+      <div className="grid gap-2 sm:grid-cols-3">
+        {KINDS.map((k) => {
+          const on = value.includes(k.value);
+          return (
+            <label
+              key={k.value}
+              className={`relative flex min-h-11 cursor-pointer items-start gap-3 rounded-control border px-3.5 py-3 text-sm transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--ring)] ${
+                on ? "border-brand bg-brand/10" : "border-border bg-surface hover:bg-surface-2"
+              }`}
+            >
+              <input type="checkbox" className="sr-only" checked={on} onChange={() => toggle(k.value)} />
+              <span
+                aria-hidden="true"
+                className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border text-xs font-bold ${
+                  on ? "border-brand bg-brand text-on-brand" : "border-border bg-surface"
+                }`}
+              >
+                {on ? "✓" : ""}
+              </span>
+              <span>
+                <span className="block font-medium">
+                  <span aria-hidden="true">{k.icon} </span>
+                  {k.label}
+                </span>
+                <span className="text-xs text-muted">{k.hint}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {value.length === 0 && (
+        <p role="alert" className="mt-2 text-sm text-danger">
+          Choose at least one question type.
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+function FocusPicker({ skills, value, onChange }: { skills: string[]; value: string[]; onChange: (v: string[]) => void }) {
+  const [custom, setCustom] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const all = [...skills, ...value.filter((v) => !skills.includes(v))];
+  const visible = showAll ? all : all.slice(0, 14);
+  const toggle = (s: string) => onChange(value.includes(s) ? value.filter((x) => x !== s) : [...value, s]);
+  const add = () => {
+    const s = custom.trim();
+    if (s && !value.some((v) => v.toLowerCase() === s.toLowerCase())) onChange([...value, s]);
+    setCustom("");
+  };
+  return (
+    <fieldset>
+      <legend className="label">What do you want to practice?</legend>
+      <p className="hint mt-0! mb-2.5">
+        {value.length ? `Focused on ${value.length} skill${value.length > 1 ? "s" : ""}.` : "All resume skills. Tap to focus on specific languages or tools."}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          aria-pressed={value.length === 0}
+          onClick={() => onChange([])}
+          className={`min-h-9 rounded-full border px-3.5 text-sm font-medium transition-colors ${
+            value.length === 0 ? "border-brand bg-brand text-on-brand" : "border-border bg-surface hover:bg-surface-2"
+          }`}
+        >
+          All skills
+        </button>
+        {visible.map((s) => {
+          const on = value.includes(s);
+          return (
+            <button
+              key={s}
+              type="button"
+              aria-pressed={on}
+              onClick={() => toggle(s)}
+              className={`min-h-9 rounded-full border px-3.5 text-sm transition-colors ${
+                on ? "border-brand bg-brand/10 font-medium text-brand" : "border-border bg-surface hover:bg-surface-2"
+              }`}
+            >
+              {on && <span aria-hidden="true">✓ </span>}
+              {s}
+            </button>
+          );
+        })}
+        {all.length > 14 && (
+          <button type="button" onClick={() => setShowAll(!showAll)} className="min-h-9 px-2 text-sm font-medium text-brand">
+            {showAll ? "Show less" : `+${all.length - 14} more`}
+          </button>
+        )}
+      </div>
+      <div className="mt-3 flex gap-2">
+        <label htmlFor="custom-skill" className="sr-only">
+          Add a language or skill
+        </label>
+        <input
+          id="custom-skill"
+          className="field"
+          placeholder="Add another, e.g. Python, Go, SQL"
+          value={custom}
+          onChange={(e) => setCustom(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button type="button" className="btn-secondary shrink-0" onClick={add} disabled={!custom.trim()}>
+          Add
+        </button>
+      </div>
+    </fieldset>
+  );
+}
+
+function SetupStep(props: {
+  profile: Profile;
+  options: SetupOptions;
+  setOptions: (o: SetupOptions) => void;
+  busy: boolean;
+  onStart: () => void;
+}) {
+  const { profile, options, setOptions, busy, onStart } = props;
+  const set = <K extends keyof SetupOptions>(k: K, v: SetupOptions[K]) => setOptions({ ...options, [k]: v });
+  const has = (k: QuestionKind) => options.kinds.includes(k);
+  const hasQuestions = has("technical") || has("behavioral");
+  const needsFocus = has("technical") || has("coding");
+  const total = (hasQuestions ? options.count : 0) + (has("coding") ? options.codingCount : 0);
+  return (
+    <div className="space-y-5">
+      <section className="card" aria-label="Your profile">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted">Resume analyzed</p>
+          <PrivacyToggle />
+        </div>
+        <h1 className="mt-1 text-xl font-bold">
+          <Private label="Name hidden">{profile.name}</Private>
+        </h1>
+        <p className="text-sm text-muted">
+          <Private label="Headline hidden">
+            {profile.headline}
+            {profile.yearsExperience ? ` · ${profile.yearsExperience}+ years` : ""}
+          </Private>
+        </p>
+        <Private label="Skills hidden" className="mt-3" block>
+          <ul className="flex flex-wrap gap-2" aria-label="Detected skills">
+            {profile.skills.slice(0, 20).map((s) => (
+              <li key={s} className="badge bg-brand/10! text-brand!">
+                {s}
+              </li>
+            ))}
+            {profile.skills.length > 20 && <li className="badge">+{profile.skills.length - 20} more</li>}
+          </ul>
+        </Private>
+      </section>
+
+      <form
+        className="card space-y-5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onStart();
+        }}
+      >
+        <h2 className="text-lg font-semibold">Set up your interview</h2>
+
+        <div>
+          <label htmlFor="role" className="label">
+            Target role
+          </label>
+          <input id="role" className="field" value={options.role} onChange={(e) => set("role", e.target.value)} required />
+        </div>
+
+        <Segmented<Level>
+          legend="Level"
+          value={options.level}
+          onChange={(v) => set("level", v)}
+          options={[
+            { value: "junior", label: "Junior", hint: "0-2 years" },
+            { value: "mid", label: "Mid", hint: "2-5 years" },
+            { value: "senior", label: "Senior", hint: "5+ years" },
+          ]}
+        />
+
+        <KindPicker value={options.kinds} onChange={(v) => set("kinds", v)} />
+
+        {hasQuestions && (
+          <Segmented<Mode>
+            legend="Answer format"
+            value={options.mode}
+            onChange={(v) => set("mode", v)}
+            options={[
+              { value: "both", label: "Mixed", hint: "Written + multiple choice" },
+              { value: "interview", label: "Written", hint: "Explain in your words" },
+              { value: "quiz", label: "Multiple choice", hint: "Quick quiz" },
+            ]}
+          />
+        )}
+
+        {needsFocus && <FocusPicker skills={profile.skills} value={options.focusSkills} onChange={(v) => set("focusSkills", v)} />}
+
+        <div className="grid gap-5 sm:grid-cols-2">
+          {hasQuestions && (
+            <div>
+              <label htmlFor="count" className="label">
+                {has("technical") && has("behavioral") ? "Technical + behavioral questions" : has("technical") ? "Technical questions" : "Behavioral questions"}
+              </label>
+              <select id="count" className="field" value={options.count} onChange={(e) => set("count", Number(e.target.value))}>
+                {[3, 5, 8, 10, 15, 20].map((n) => (
+                  <option key={n} value={n}>
+                    {n} questions
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {has("coding") && (
+            <div>
+              <label htmlFor="coding-count" className="label">
+                Coding exercises
+              </label>
+              <select id="coding-count" className="field" value={options.codingCount} onChange={(e) => set("codingCount", Number(e.target.value))}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <option key={n} value={n}>
+                    {n} exercise{n > 1 ? "s" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div>
+            <label htmlFor="timer" className="label">
+              Timer per question
+            </label>
+            <select id="timer" className="field" value={options.timePerQuestion} onChange={(e) => set("timePerQuestion", Number(e.target.value))}>
+              <option value={0}>Off</option>
+              <option value={30}>30 seconds</option>
+              <option value={60}>1 minute</option>
+              <option value={120}>2 minutes</option>
+              <option value={180}>3 minutes</option>
+              <option value={300}>5 minutes</option>
+            </select>
+            <span className="hint">When time runs out, your answer is submitted automatically. Coding challenges get 3× this time.</span>
+          </div>
+        </div>
+
+        <details>
+          <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium text-brand">Add a job description (optional)</summary>
+          <label htmlFor="jd" className="label mt-1">
+            Job description
+          </label>
+          <textarea
+            id="jd"
+            className="field h-32"
+            placeholder="Paste the job posting to tailor questions…"
+            value={options.jobDescription}
+            onChange={(e) => set("jobDescription", e.target.value)}
+          />
+        </details>
+
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+          <button className="btn-primary w-full sm:w-auto" disabled={busy || !options.role.trim() || options.kinds.length === 0}>
+            {busy ? (
+              <>
+                <Spinner /> Preparing your questions…
+              </>
+            ) : (
+              "Start interview"
+            )}
+          </button>
+          {options.kinds.length > 0 && (
+            <p className="text-sm text-muted" aria-live="polite">
+              {total} item{total === 1 ? "" : "s"}
+              {options.timePerQuestion > 0 && " · timed"}
+            </p>
+          )}
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/* ---------- Session ---------- */
+const STAR = ["Situation", "Task", "Action", "Result"];
+
+function SessionStep({
+  questions,
+  options,
+  notice,
+  onDone,
+}: {
+  questions: Question[];
+  options: SetupOptions;
+  notice: string;
+  onDone: (r: Result[]) => void;
+}) {
+  const [i, setI] = useState(0);
+  const [answer, setAnswer] = useState(() => questions[0]?.starterCode ?? "");
+  const [results, setResults] = useState<Result[]>([]);
+  const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [testRun, setTestRun] = useState<RunOutcome | null>(null);
+  const [running, setRunning] = useState(false);
+  const answerRef = useRef(questions[0]?.starterCode ?? "");
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const [startedAt, setStartedAt] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  const q = questions[i];
+  const isCoding = q.type === "coding";
+  const canRun = isCoding && isRunnable(q.language) && !!q.functionName && !!q.tests?.length;
+  // Coding challenges get three times the configured time.
+  const limit = isCoding ? options.timePerQuestion * 3 : options.timePerQuestion;
+  const left = limit ? Math.max(0, limit - Math.floor((now - startedAt) / 1000)) : 0;
+  const isLast = i + 1 >= questions.length;
+
+  async function runCode() {
+    if (!canRun) return;
+    setRunning(true);
+    try {
+      setTestRun(await runTests(answerRef.current, q.functionName!, q.tests!));
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  async function submit(value: string, timedOut = false) {
+    if (busy || evaluation) return;
+    const secondsUsed = Math.min(Math.round((Date.now() - startedAt) / 1000), limit || Infinity);
+    setBusy(true);
+    try {
+      // Run the tests on submit so the score always reflects the latest code.
+      let tests: { passed: number; total: number; failures: string[] } | undefined;
+      if (canRun && value.trim()) {
+        const run = await runTests(value, q.functionName!, q.tests!);
+        setTestRun(run);
+        tests = {
+          passed: run.results.filter((r) => r.pass).length,
+          total: q.tests!.length,
+          failures: run.error
+            ? [run.error]
+            : run.results.flatMap((r, k) =>
+                r.pass ? [] : [`${q.functionName}(${JSON.stringify(q.tests![k].args).slice(1, -1)}) expected ${JSON.stringify(q.tests![k].expected)}, got ${r.error ?? r.got}`],
+              ),
+        };
+      }
+      const ev = await post<Evaluation>("/api/evaluate", { question: q, answer: value, role: options.role, level: options.level, tests });
+      if (timedOut) ev.feedback = `Time's up. ${ev.feedback}`;
+      setEvaluation(ev);
+      setResults((r) => [...r, { question: q, answer: value, evaluation: ev, secondsUsed, timedOut }]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function next() {
+    if (isLast) return onDone(results);
+    const starter = questions[i + 1].starterCode ?? "";
+    setI(i + 1);
+    setAnswer(starter);
+    answerRef.current = starter;
+    setTestRun(null);
+    setEvaluation(null);
+    setStartedAt(Date.now());
+    setNow(Date.now());
+  }
+
+  // Move focus to the new question for keyboard and screen-reader users.
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, [i]);
+
+  // Countdown display.
+  useEffect(() => {
+    if (!limit || evaluation) return;
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, [limit, evaluation, i]);
+
+  // Auto-submit at the deadline (reads the latest typed text from a ref).
+  useEffect(() => {
+    if (!limit || evaluation) return;
+    const id = setTimeout(
+      () => void submit(q.type === "mcq" ? "-1" : answerRef.current, true),
+      Math.max(0, startedAt + limit * 1000 - Date.now()),
+    );
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [limit, evaluation, startedAt, i]);
+
+  // Keyboard shortcuts: A-D or 1-4 pick an option.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (q.type === "mcq" && !evaluation && !busy) {
+        const idx = "abcd1234".indexOf(e.key.toLowerCase()) % 4;
+        if (e.key.length === 1 && "abcd1234".includes(e.key.toLowerCase()) && idx < (q.options?.length ?? 0)) void submit(String(idx));
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, evaluation, busy, startedAt]);
+
+  const words = answer.trim() ? answer.trim().split(/\s+/).length : 0;
+  const prompt = parsePrompt(q.prompt);
+  const doneCount = i + (evaluation ? 1 : 0);
+
+  return (
+    <div className="space-y-4">
+      {notice && <p className="rounded-control border border-warning/30 bg-warning/10 p-3 text-sm text-warning">{notice}</p>}
+
+      <div className="sticky top-0 z-10 -mx-4 border-b border-border bg-bg/90 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="flex items-center justify-between text-sm">
+          <span className="font-medium">
+            Question {i + 1} <span className="text-muted">of {questions.length}</span>
+          </span>
+          {limit > 0 && !evaluation && <TimerReadout left={left} limit={limit} />}
+        </div>
+        <div
+          className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-2"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={questions.length}
+          aria-valuenow={doneCount}
+          aria-label="Interview progress"
+        >
+          <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${(doneCount / questions.length) * 100}%` }} />
+        </div>
+      </div>
+
+      <section className="card space-y-5" aria-labelledby="q-title">
+        <div className="flex flex-wrap gap-2 text-xs">
+          <span className="badge capitalize bg-brand/10! text-brand!">{q.category}</span>
+          <span className="badge">{q.topic}</span>
+          <span className="badge capitalize">{q.difficulty}</span>
+          <span className="badge">{q.type === "mcq" ? "Multiple choice" : isCoding ? "Coding challenge" : "Written answer"}</span>
+          {isCoding && q.language && <span className="badge font-mono">{q.language}</span>}
+        </div>
+
+        <h2 id="q-title" ref={headingRef} tabIndex={-1} className="text-xl font-semibold leading-snug outline-none sm:text-2xl">
+          <Inline text={prompt.title} />
+        </h2>
+        {prompt.blocks.map((b, k) =>
+          b.kind === "code" ? (
+            <pre key={k} className="overflow-x-auto rounded-control bg-zinc-950 p-4 font-mono text-sm leading-relaxed text-zinc-100">
+              <code>{b.value}</code>
+            </pre>
+          ) : (
+            <p key={k} className="text-muted">
+              <Inline text={b.value} />
+            </p>
+          ),
+        )}
+        {q.code && (
+          <pre className="overflow-x-auto rounded-control bg-zinc-950 p-4 font-mono text-sm leading-relaxed text-zinc-100">
+            <code>{q.code}</code>
+          </pre>
+        )}
+
+        {q.type === "mcq" ? (
+          <div role="group" aria-label="Answer options" className="space-y-2.5">
+            {q.options?.map((o, idx) => {
+              const picked = evaluation && results[results.length - 1]?.answer === String(idx);
+              const correct = evaluation && idx === q.answerIndex;
+              return (
+                <button
+                  key={idx}
+                  disabled={busy || !!evaluation}
+                  onClick={() => submit(String(idx))}
+                  className={`flex min-h-12 w-full items-start gap-3 rounded-control border px-4 py-3 text-left text-base transition-colors disabled:cursor-default sm:text-sm ${
+                    correct
+                      ? "border-success bg-success/10"
+                      : picked
+                        ? "border-danger bg-danger/10"
+                        : "border-border bg-surface hover:border-brand hover:bg-brand/5"
+                  }`}
+                >
+                  <span
+                    className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-xs font-bold ${
+                      correct ? "bg-success text-on-brand" : picked ? "bg-danger text-on-brand" : "bg-surface-2 text-muted"
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {String.fromCharCode(65 + idx)}
+                  </span>
+                  <span className="flex-1">{o}</span>
+                  {correct && <span className="text-sm font-semibold text-success">Correct</span>}
+                  {picked && !correct && <span className="text-sm font-semibold text-danger">Your answer</span>}
+                </button>
+              );
+            })}
+            {!evaluation && <p className="hint hidden sm:block">Tip: press A, B, C or D to answer.</p>}
+          </div>
+        ) : isCoding ? (
+          <div className="space-y-3">
+            <CodeEditor
+              value={answer}
+              language={q.language}
+              disabled={!!evaluation || busy}
+              onChange={(v) => {
+                answerRef.current = v;
+                setAnswer(v);
+              }}
+              onSubmit={() => void submit(answerRef.current)}
+            />
+            {!canRun && !evaluation && (
+              <p className="hint">
+                {q.language ?? "This language"} can&apos;t run in the browser, so your solution is reviewed against the tests below
+                {" "}instead of executed.
+              </p>
+            )}
+            <TestPanel tests={q.tests ?? []} functionName={q.functionName} run={testRun} />
+          </div>
+        ) : (
+          <div>
+            {q.category === "behavioral" && !evaluation && (
+              <p className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                Structure with STAR:
+                {STAR.map((s) => (
+                  <span key={s} className="badge">
+                    {s}
+                  </span>
+                ))}
+              </p>
+            )}
+            <label htmlFor="answer" className="sr-only">
+              Your answer
+            </label>
+            <textarea
+              id="answer"
+              className="field h-48 resize-y leading-relaxed sm:h-44"
+              placeholder={q.category === "behavioral" ? "Describe the situation, your task, what you did, and the result…" : "Type your answer…"}
+              value={answer}
+              disabled={!!evaluation || busy}
+              onChange={(e) => {
+                answerRef.current = e.target.value;
+                setAnswer(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === "Enter" && answer.trim()) void submit(answer);
+              }}
+            />
+            {!evaluation && (
+              <p className="hint flex justify-between">
+                <span>{words} words</span>
+                <span className="hidden sm:inline">Ctrl + Enter to submit</span>
+              </p>
+            )}
+          </div>
+        )}
+
+        <div aria-live="polite">{evaluation && <FeedbackBlock ev={evaluation} code={isCoding} />}</div>
+
+        {/* Action bar: sticks to the bottom on phones so the button is always reachable. */}
+        <div className="sticky bottom-0 -mx-5 -mb-5 flex flex-col-reverse gap-2 border-t border-border bg-surface/95 p-4 backdrop-blur sm:static sm:m-0 sm:flex-row sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
+          {!evaluation && isCoding && (
+            <>
+              <button className="btn-secondary" disabled={busy || running} onClick={() => submit("")}>
+                Skip
+              </button>
+              {canRun && (
+                <button className="btn-secondary" disabled={busy || running} onClick={runCode}>
+                  {running ? (
+                    <>
+                      <Spinner /> Running…
+                    </>
+                  ) : (
+                    "▶ Run tests"
+                  )}
+                </button>
+              )}
+              <button className="btn-primary" disabled={busy || running} onClick={() => submit(answerRef.current)}>
+                {busy ? (
+                  <>
+                    <Spinner /> Reviewing…
+                  </>
+                ) : (
+                  "Submit solution"
+                )}
+              </button>
+            </>
+          )}
+          {!evaluation && q.type === "open" && (
+            <>
+              <button className="btn-secondary" disabled={busy} onClick={() => submit("")}>
+                Skip
+              </button>
+              <button className="btn-primary" disabled={busy || !answer.trim()} onClick={() => submit(answer)}>
+                {busy ? (
+                  <>
+                    <Spinner /> Scoring…
+                  </>
+                ) : (
+                  "Submit answer"
+                )}
+              </button>
+            </>
+          )}
+          {!evaluation && q.type === "mcq" && busy && (
+            <p className="flex items-center gap-2 text-sm text-muted">
+              <Spinner /> Checking…
+            </p>
+          )}
+          {evaluation && (
+            <button className="btn-primary w-full sm:w-auto" onClick={next} autoFocus>
+              {isLast ? "Finish and see report" : "Next question"}
+            </button>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function TestPanel({ tests, functionName, run }: { tests: TestCase[]; functionName?: string; run: RunOutcome | null }) {
+  if (!tests.length) return null;
+  const passed = run?.results.filter((r) => r.pass).length ?? 0;
+  const fmtArgs = (args: unknown[]) => JSON.stringify(args).slice(1, -1);
+  return (
+    <div className="rounded-control border border-border" aria-live="polite">
+      <div className="flex items-center justify-between border-b border-border px-3 py-2 text-sm">
+        <span className="font-medium">Tests</span>
+        {run && !run.error && (
+          <span className={`font-semibold ${passed === tests.length ? "text-success" : "text-danger"}`}>
+            {passed}/{tests.length} passed
+          </span>
+        )}
+      </div>
+      {run?.error && <p className="border-b border-border bg-danger/10 px-3 py-2 text-sm text-danger">{run.error}</p>}
+      <ul className="divide-y divide-border">
+        {tests.map((t, k) => {
+          const r = run?.results[k];
+          return (
+            <li key={k} className="flex items-start gap-2.5 px-3 py-2 font-mono text-xs">
+              <span
+                className={`mt-px shrink-0 font-sans font-bold ${!r ? "text-muted" : r.pass ? "text-success" : "text-danger"}`}
+                aria-label={!r ? "not run" : r.pass ? "passed" : "failed"}
+              >
+                {!r ? "○" : r.pass ? "✓" : "✗"}
+              </span>
+              <span className="min-w-0 flex-1 break-all">
+                {functionName ?? "f"}({fmtArgs(t.args)}) → {JSON.stringify(t.expected)}
+                {r && !r.pass && <span className="block text-danger">got {r.error ?? r.got}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function TimerReadout({ left, limit }: { left: number; limit: number }) {
+  const urgent = left <= Math.max(10, limit * 0.15);
+  const mm = String(Math.floor(left / 60)).padStart(2, "0");
+  const ss = String(left % 60).padStart(2, "0");
+  return (
+    <span
+      role="timer"
+      className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-mono text-sm font-semibold ${urgent ? "bg-danger/10 text-danger" : "bg-surface-2"}`}
+    >
+      <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <circle cx="12" cy="13" r="8" />
+        <path d="M12 9v4l2 2M9 2h6" />
+      </svg>
+      <span aria-label={`${left} seconds left`}>
+        {mm}:{ss}
+      </span>
+    </span>
+  );
+}
+
+function FeedbackBlock({ ev, code = false }: { ev: Evaluation; code?: boolean }) {
+  return (
+    <div className="space-y-3 rounded-control bg-surface-2 p-4 text-sm">
+      <div className="flex items-start gap-3">
+        <span className={`shrink-0 rounded-full px-3 py-1 text-sm font-bold ${scoreTone(ev.score)}`}>{ev.score}/5</span>
+        <p className="pt-0.5 font-medium">{ev.feedback}</p>
+      </div>
+      {ev.strengths.length > 0 && <List title="What went well" items={ev.strengths} tone="text-success" />}
+      {ev.improvements.filter(Boolean).length > 0 && <List title="To improve" items={ev.improvements.filter(Boolean)} tone="text-warning" />}
+      {ev.modelAnswer && (
+        <div>
+          <p className="font-semibold">{code ? "Reference solution" : "A strong answer"}</p>
+          {code ? (
+            <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words rounded-control bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-100">
+              <code>{ev.modelAnswer}</code>
+            </pre>
+          ) : (
+            <p className="text-muted">{ev.modelAnswer}</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function List({ title, items, tone }: { title: string; items: string[]; tone: string }) {
+  return (
+    <div>
+      <p className={`font-semibold ${tone}`}>{title}</p>
+      <ul className="list-disc space-y-0.5 pl-5 text-muted">
+        {items.map((s, k) => (
+          <li key={k}>{s}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/* ---------- Report ---------- */
+function ScoreRing({ pct }: { pct: number }) {
+  const r = 52;
+  const c = 2 * Math.PI * r;
+  const tone = pct >= 75 ? "var(--success)" : pct >= 50 ? "var(--warning)" : "var(--danger)";
+  return (
+    <div className="relative mx-auto size-36" role="img" aria-label={`Overall score ${pct} percent`}>
+      <svg viewBox="0 0 120 120" className="size-full -rotate-90">
+        <circle cx="60" cy="60" r={r} fill="none" stroke="var(--surface-2)" strokeWidth="10" />
+        <circle
+          cx="60"
+          cy="60"
+          r={r}
+          fill="none"
+          stroke={tone}
+          strokeWidth="10"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - pct / 100)}
+        />
+      </svg>
+      <span className="absolute inset-0 grid place-items-center text-3xl font-bold">{pct}%</span>
+    </div>
+  );
+}
+
+function ReportStep({ results, onRetry, onReset }: { results: Result[]; onRetry: () => void; onReset: () => void }) {
+  const avg = (rs: Result[]) => (rs.length ? rs.reduce((s, r) => s + r.evaluation.score, 0) / rs.length : 0);
+  const pct = Math.round((avg(results) / 5) * 100);
+  const verdict = pct >= 75 ? "Interview ready" : pct >= 50 ? "Getting there" : "Needs more practice";
+  const verdictTone = pct >= 75 ? "text-success" : pct >= 50 ? "text-warning" : "text-danger";
+  const cats = [
+    { c: "Technical", rs: results.filter((r) => r.question.category === "technical" && r.question.type !== "coding") },
+    { c: "Coding", rs: results.filter((r) => r.question.type === "coding") },
+    { c: "Behavioral", rs: results.filter((r) => r.question.category === "behavioral") },
+  ].filter(({ c, rs }) => c !== "Coding" || rs.length > 0);
+  const avgSeconds = results.length ? Math.round(results.reduce((t, r) => t + r.secondsUsed, 0) / results.length) : 0;
+  const timedOutCount = results.filter((r) => r.timedOut).length;
+  const weak = [...results].sort((a, b) => a.evaluation.score - b.evaluation.score).slice(0, 3).filter((r) => r.evaluation.score < 4);
+
+  return (
+    <div className="space-y-5">
+      <section className="card text-center" aria-labelledby="report-title">
+        <h1 id="report-title" className="sr-only">
+          Your interview report
+        </h1>
+        <ScoreRing pct={pct} />
+        <p className={`mt-3 text-xl font-bold ${verdictTone}`}>{verdict}</p>
+        <div className={`mt-5 grid grid-cols-2 gap-3 text-sm ${cats.length === 3 ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+          {cats.map(({ c, rs }) => (
+            <div key={c} className="rounded-control bg-surface-2 p-3">
+              <p className="text-xs text-muted">{c}</p>
+              <p className="text-lg font-semibold">{rs.length ? `${avg(rs).toFixed(1)}/5` : "-"}</p>
+            </div>
+          ))}
+          <div className="rounded-control bg-surface-2 p-3">
+            <p className="text-xs text-muted">Avg. time</p>
+            <p className="text-lg font-semibold">{avgSeconds}s</p>
+          </div>
+        </div>
+        {timedOutCount > 0 && (
+          <p className="mt-3 text-sm text-warning">
+            You ran out of time on {timedOutCount} question{timedOutCount > 1 ? "s" : ""}. Try a tighter structure: point, example, result.
+          </p>
+        )}
+      </section>
+
+      {weak.length > 0 && (
+        <section className="card" aria-labelledby="focus-title">
+          <h2 id="focus-title" className="mb-2 text-lg font-semibold">
+            Focus on these next
+          </h2>
+          <ul className="list-disc space-y-1 pl-5 text-sm">
+            {weak.map((r) => (
+              <li key={r.question.id}>
+                <b>{r.question.topic}:</b> <span className="text-muted">{r.evaluation.improvements.find(Boolean) ?? r.question.prompt}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <section aria-labelledby="review-title" className="space-y-3">
+        <h2 id="review-title" className="text-lg font-semibold">
+          Question review
+        </h2>
+        {results.map((r, n) => (
+          <details key={r.question.id} className="card p-0! print:open">
+            <summary className="flex min-h-12 cursor-pointer items-start gap-3 p-4 text-sm font-medium sm:p-5">
+              <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${scoreTone(r.evaluation.score)}`}>{r.evaluation.score}/5</span>
+              <span className="flex-1">
+                {n + 1}. <Inline text={parsePrompt(r.question.prompt).title} />
+                <span className="mt-0.5 block text-xs font-normal text-muted">
+                  {r.secondsUsed}s{r.timedOut ? " · timed out" : ""}
+                </span>
+              </span>
+            </summary>
+            <div className="space-y-3 border-t border-border p-4 sm:p-5">
+              {r.question.type === "coding" && (
+                <pre className="overflow-x-auto rounded-control bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-100">
+                  <code>{r.answer || "(skipped)"}</code>
+                </pre>
+              )}
+              {r.question.type === "open" && (
+                <p className="whitespace-pre-wrap text-sm text-muted">
+                  <b className="text-fg">Your answer:</b> {r.answer || "(skipped)"}
+                </p>
+              )}
+              <FeedbackBlock ev={r.evaluation} code={r.question.type === "coding"} />
+            </div>
+          </details>
+        ))}
+      </section>
+
+      <div className="flex flex-col gap-2 sm:flex-row print:hidden">
+        <button className="btn-primary" onClick={onRetry}>
+          Practice again
+        </button>
+        <button className="btn-secondary" onClick={() => window.print()}>
+          Save as PDF
+        </button>
+        <button className="btn-secondary" onClick={onReset}>
+          Use another resume
+        </button>
+      </div>
+    </div>
+  );
+}
