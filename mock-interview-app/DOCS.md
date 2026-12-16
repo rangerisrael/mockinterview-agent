@@ -23,6 +23,25 @@ With no key (or if the user's key fails) the app falls back to **offline mode**:
 
 Model JSON varies in casing and shape, so `app/api/questions/route.ts` normalizes fields (category, type, keyPoints, code) instead of rejecting them.
 
+## When the AI key fails (stuck, used up, rate limited)
+
+Free keys run out or hit per-minute limits often, so failures are sorted into kinds the user can act on (`lib/aiErrors.ts`, shared by server and browser):
+
+| Kind | Typical cause | What happens |
+|---|---|---|
+| `invalid_key` | 401/403, or Gemini/xAI "API key not valid" (400) | Stops at once. Toast with "AI settings" button. Badge: red, "key rejected". |
+| `quota` | OpenAI `insufficient_quota`, 402, Anthropic "credit balance", Gemini `…PerDay…` and Groq "tokens/requests per day (TPD/RPD)" 429s | Stops at once. Toast explains free tiers reset daily and suggests a free Gemini or Groq key. Badge: red, "quota used up". |
+| `rate_limit` | 429 per-minute limits | Waits the time the provider asks for (Retry-After header, or "try again in 7s" / `retryDelay` in the body) and retries, up to 2 times, if the wait is 20s or less. A longer wait is reported with the number of seconds. Badge: amber. |
+| `timeout` | No answer | Each call has a hard limit (60s), and each request has a total budget: questions 110s, evaluate 45s, key test 40s. When the budget is used up, the request falls back to offline straight away. |
+| `unavailable` | 5xx, overloaded, network | Retried once after 1.5s. |
+| `model` | 404, unknown or retired model | Toast suggests clearing the model field. |
+
+- **Stop early** (`aiFor` in `lib/ai.ts`): after a key-level failure (`invalid_key`, `quota`, `model`, a lasting `rate_limit`, `unavailable`), every later call in the same request fails immediately. A 40-question per-skill run with a dead key makes about 5 provider requests instead of 20 or more, and falls back to the offline bank in well under a second.
+- **What the routes return:** `/api/questions` and `/api/evaluate` return `aiError` (kind, provider, short detail, retryAfter) when the AI couldn't be used. `/api/ai-check` returns it on a failed test.
+- **Toasts (Sonner):** `<Toaster>` is in `app/layout.tsx`, top center, placed below the header so it never covers the AI settings button. `lib/notify.ts` has `reportAI(problem)`, which shows the toast (with an "AI settings" button when the fix is there; errors in red, temporary problems as amber warnings). The same kind isn't toasted again within 60s, so a run of failing answers doesn't stack toasts. `notifyError()` covers other failures: resume upload, preparing questions, scoring an answer (the answer stays, so the user can submit again), and the key test.
+- **Header badge:** the "AI: OpenAI" button shows the latest problem ("· quota used up", "· rate limited", …) with a red or amber dot. It clears after a successful AI call, a passing Test, or saving a new key.
+- **Browser time limit:** every API call from the browser gives up after 150s with a readable message, so the UI can't spin forever.
+
 ## Flow
 
 1. **Upload** (PDF, DOCX, TXT up to 5 MB, or pasted text) -> `POST /api/resume`
