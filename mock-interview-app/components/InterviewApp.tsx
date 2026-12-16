@@ -10,6 +10,40 @@ import { InterviewerPanel, InterviewerPicker, type Cue } from "./Interviewer";
 import { avatarById } from "@/lib/avatars";
 import { describeAIProblem, type AIProblem } from "@/lib/aiErrors";
 import { notifyError, reportAI } from "@/lib/notify";
+import {
+  applySyncCode,
+  clearHistory,
+  deleteSessions,
+  getSession,
+  isValidSyncCode,
+  localCount,
+  ownerKey,
+  restoreSessions,
+  saveSession,
+  setPreferOnline,
+  uploadLocalHistory,
+  useHistory,
+  useHistoryError,
+  useStorage,
+  type HistoryEntry,
+  type HistorySummary,
+} from "@/lib/history";
+import { toast } from "sonner";
+import {
+  createShare,
+  listMyShares,
+  openShare,
+  revokeShare,
+  ShareError,
+  shareExists,
+  shareTarget,
+  shortUrl,
+  type CreatedShare,
+  type MyShare,
+  type SharedReport,
+  type ShareTarget,
+} from "@/lib/share";
+import { formatCode } from "@/lib/accessCode";
 import { DEFAULT_PER_SKILL, MAX_PER_SKILL, MAX_QUESTIONS, questionTotal, usesSkillPlan } from "@/lib/plan";
 import {
   canSpeak,
@@ -187,8 +221,32 @@ export default function InterviewApp() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  /** History view: the list, or one past report. Shown instead of the current step, which keeps its state. */
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [viewing, setViewing] = useState<HistoryEntry | null>(null);
+  const [finishedAt, setFinishedAt] = useState(0);
+  /** A share link in the address bar (#s=… or #r=…): shown instead of the app, behind its access code. */
+  const [shared, setShared] = useState<ShareTarget | null>(null);
+
+  useEffect(() => {
+    const load = () => setShared(shareTarget(location.hash));
+    load();
+    window.addEventListener("hashchange", load);
+    return () => window.removeEventListener("hashchange", load);
+  }, []);
+
+  const leaveShared = () => {
+    history.replaceState(null, "", location.pathname + location.search);
+    setShared(null);
+  };
+
+  const closeHistory = () => {
+    setHistoryOpen(false);
+    setViewing(null);
+  };
 
   const reset = () => {
+    closeHistory();
     setStep("upload");
     setProfile(null);
     setQuestions([]);
@@ -251,20 +309,25 @@ export default function InterviewApp() {
     <div className="flex min-h-dvh flex-col">
       <header className="border-b border-border bg-surface/80 backdrop-blur print:hidden">
         <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="grid size-9 place-items-center rounded-control bg-brand text-on-brand" aria-hidden="true">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="grid size-9 shrink-0 place-items-center rounded-control bg-brand text-on-brand" aria-hidden="true">
               <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
               </svg>
             </span>
-            <span className="text-base font-bold tracking-tight sm:text-lg">Mock Interview</span>
+            <span className="hidden text-base font-bold tracking-tight min-[420px]:inline sm:text-lg">Mock Interview</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <AISettingsButton />
+            <HistoryButton open={historyOpen} onClick={() => (historyOpen ? closeHistory() : (setViewing(null), setHistoryOpen(true)))} />
             <PrivacyToggle compact />
-            {step !== "upload" && (
-              <button className="btn-secondary" onClick={reset}>
-                Start over
+            {step !== "upload" && !historyOpen && !shared && (
+              <button className="btn-secondary px-3! sm:px-4!" onClick={reset} title="Start over">
+                <svg viewBox="0 0 24 24" className="size-4 sm:hidden" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                  <path d="M3 3v5h5" />
+                </svg>
+                <span className="sr-only sm:not-sr-only">Start over</span>
               </button>
             )}
           </div>
@@ -272,6 +335,16 @@ export default function InterviewApp() {
       </header>
 
       <main id="main" className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
+        {shared ? (
+          <SharedView key={shared.kind === "short" ? shared.id : shared.data.slice(0, 64)} target={shared} onLeave={leaveShared} />
+        ) : historyOpen ? (
+          viewing ? (
+            <PastReport entry={viewing} onBack={() => setViewing(null)} />
+          ) : (
+            <HistoryStep onOpen={setViewing} onClose={closeHistory} />
+          )
+        ) : (
+        <>
         <Stepper current={step} />
 
         {error && (
@@ -296,15 +369,44 @@ export default function InterviewApp() {
             notice={notice}
             onDone={(r) => {
               setResults(r);
+              setFinishedAt(Date.now());
               setStep("report");
+              // Only a finished interview with a final result goes into history.
+              saveSession({ role: options.role, level: options.level, kinds: options.kinds, results: r })
+                .then((saved) => {
+                  if (!saved) return;
+                  if (saved.fellBack) toast.warning("Saved on this device only", { description: "Online history couldn't be reached.", duration: 6000 });
+                  else toast.success("Saved to your history", { description: saved.where === "online" ? "Saved online." : "Saved on this device.", duration: 4000 });
+                })
+                .catch(() => notifyError("Couldn't save to history", "Your browser blocked storage. The report is still shown here."));
             }}
           />
         )}
-        {step === "report" && <ReportStep results={results} onRetry={() => setStep("setup")} onReset={reset} />}
+        {step === "report" && (
+          <ReportStep
+            results={results}
+            actions={
+              <>
+                <button className="btn-primary" onClick={() => setStep("setup")}>
+                  Practice again
+                </button>
+                <ShareButton report={{ role: options.role, level: options.level, createdAt: finishedAt, results }} />
+                <button className="btn-secondary" onClick={() => window.print()}>
+                  Save as PDF
+                </button>
+                <button className="btn-secondary" onClick={reset}>
+                  Use another resume
+                </button>
+              </>
+            }
+          />
+        )}
+        </>
+        )}
       </main>
 
       <footer className="px-4 py-6 text-center text-xs text-muted print:hidden">
-        Your resume is processed only to generate questions and is not stored.
+        Your resume is processed only to generate questions and is not stored. Finished reports are kept in this browser only.
       </footer>
     </div>
     </PrivacyContext.Provider>
@@ -1494,7 +1596,7 @@ function ScoreRing({ pct }: { pct: number }) {
   );
 }
 
-function ReportStep({ results, onRetry, onReset }: { results: Result[]; onRetry: () => void; onReset: () => void }) {
+function ReportStep({ results, actions }: { results: Result[]; actions: ReactNode }) {
   const avg = (rs: Result[]) => (rs.length ? rs.reduce((s, r) => s + r.evaluation.score, 0) / rs.length : 0);
   const pct = Math.round((avg(results) / 5) * 100);
   const verdict = pct >= 75 ? "Interview ready" : pct >= 50 ? "Getting there" : "Needs more practice";
@@ -1614,17 +1716,751 @@ function ReportStep({ results, onRetry, onReset }: { results: Result[]; onRetry:
         ))}
       </section>
 
-      <div className="flex flex-col gap-2 sm:flex-row print:hidden">
-        <button className="btn-primary" onClick={onRetry}>
-          Practice again
+      <div className="flex flex-col gap-2 sm:flex-row print:hidden">{actions}</div>
+    </div>
+  );
+}
+
+/* ---------- History (finished reports, kept in this browser via IndexedDB) ---------- */
+function HistoryButton({ open, onClick }: { open: boolean; onClick: () => void }) {
+  const count = useHistory()?.length ?? 0;
+  return (
+    <button type="button" onClick={onClick} aria-pressed={open} title="Interview history" className="btn-secondary relative px-3!">
+      <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+        <path d="M3 3v5h5M12 7v5l3 2" />
+      </svg>
+      <span className="sr-only sm:not-sr-only">History</span>
+      {count > 0 && (
+        <span className="absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-full bg-brand px-1 text-[10px] font-bold leading-5 text-on-brand sm:static sm:min-w-0 sm:bg-transparent sm:p-0 sm:text-xs sm:font-medium sm:leading-normal sm:text-muted">
+          <span className="sr-only">, </span>
+          {count}
+          <span className="sr-only"> saved</span>
+        </span>
+      )}
+    </button>
+  );
+}
+
+const dateFmt = (t: number) =>
+  new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(t);
+
+const pctTone = (pct: number) => (pct >= 75 ? "text-success bg-success/10" : pct >= 50 ? "text-warning bg-warning/10" : "text-danger bg-danger/10");
+const kindLabel: Record<QuestionKind, string> = { technical: "Technical", behavioral: "Behavioral", coding: "Coding" };
+
+function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; onClose: () => void }) {
+  const list = useHistory();
+  const loadError = useHistoryError();
+  const [opening, setOpening] = useState<string | null>(null);
+  /** Select mode: tick several interviews and delete them together. */
+  const [selecting, setSelecting] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+
+  // Ticks only count for interviews still in the list (one may be deleted in another tab).
+  const ids = list?.map((e) => e.id) ?? [];
+  const selected = ids.filter((id) => picked.has(id));
+  const allPicked = ids.length > 0 && selected.length === ids.length;
+
+  const togglePick = (id: string) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const stopSelecting = () => {
+    setSelecting(false);
+    setPicked(new Set());
+  };
+
+  async function remove(targets: string[]) {
+    if (!targets.length) return;
+    try {
+      const removed = await deleteSessions(targets);
+      const n = removed.length;
+      toast(`Deleted ${n} interview${n === 1 ? "" : "s"}`, {
+        duration: 8000,
+        action: { label: "Undo", onClick: () => void restoreSessions(removed).catch(() => notifyError("Couldn't restore them")) },
+      });
+    } catch {
+      notifyError(targets.length > 1 ? "Couldn't delete those interviews" : "Couldn't delete that interview");
+    }
+  }
+
+  async function open(s: HistorySummary) {
+    setOpening(s.id);
+    try {
+      const entry = await getSession(s.id);
+      if (entry) onOpen(entry);
+      else notifyError("That report is no longer saved");
+    } catch {
+      notifyError("Couldn't open that report");
+    } finally {
+      setOpening(null);
+    }
+  }
+
+  const header = (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Your history</h1>
+        <p className="text-sm text-muted">Finished interviews and how your scores change.</p>
+      </div>
+      <button className="btn-secondary w-full sm:w-auto" onClick={onClose}>
+        Back to interview
+      </button>
+      <div className="w-full">
+        <StoragePanel />
+        {loadError && (
+          <p role="alert" className="mt-3 rounded-control border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
+            {loadError}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+
+  if (list === null)
+    return (
+      <div className="space-y-5">
+        {header}
+        <p className="flex items-center gap-2 text-sm text-muted">
+          <Spinner /> Loading…
+        </p>
+      </div>
+    );
+
+  if (list.length === 0)
+    return (
+      <div className="space-y-5">
+        {header}
+        <div className="card text-center">
+          <p className="font-medium">No saved interviews yet</p>
+          <p className="mt-1 text-sm text-muted">Finish an interview and its report shows up here, so you can track your progress.</p>
+        </div>
+        <SharedLinks />
+      </div>
+    );
+
+  const avg = Math.round(list.reduce((s, e) => s + e.pct, 0) / list.length);
+  const best = Math.max(...list.map((e) => e.pct));
+  const change = list.length > 1 ? list[0].pct - list[1].pct : null;
+  const trend = list.slice(0, 12).reverse(); // oldest → newest
+
+  return (
+    <div className="space-y-5">
+      {header}
+
+      <section className="card space-y-4" aria-labelledby="progress-title">
+        <h2 id="progress-title" className="text-lg font-semibold">
+          Progress
+        </h2>
+        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+          {[
+            ["Interviews", String(list.length)],
+            ["Average", `${avg}%`],
+            ["Best", `${best}%`],
+            ["Since last", change === null ? "-" : `${change > 0 ? "+" : ""}${change}%`],
+          ].map(([k, v]) => (
+            <div key={k} className="rounded-control bg-surface-2 p-3">
+              <p className="text-xs text-muted">{k}</p>
+              <p className={`text-lg font-semibold ${k === "Since last" && change ? (change > 0 ? "text-success" : "text-danger") : ""}`}>{v}</p>
+            </div>
+          ))}
+        </div>
+        {trend.length > 1 && (
+          <div>
+            <p className="mb-2 text-xs text-muted">Last {trend.length} scores, oldest to newest</p>
+            <ol className="flex h-24 items-end gap-1 sm:gap-1.5" aria-label="Score trend">
+              {trend.map((e) => (
+                <li key={e.id} className="flex h-full flex-1 flex-col justify-end" title={`${dateFmt(e.createdAt)}: ${e.pct}%`}>
+                  <span className="sr-only">
+                    {dateFmt(e.createdAt)}: {e.pct}%
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={`block w-full rounded-t ${e.pct >= 75 ? "bg-success" : e.pct >= 50 ? "bg-warning" : "bg-danger"}`}
+                    style={{ height: `${Math.max(4, e.pct)}%` }}
+                  />
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+      </section>
+
+      <section aria-labelledby="past-title" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="past-title" className="text-lg font-semibold">
+            Past interviews
+          </h2>
+          {selecting ? (
+            <div className="flex items-center gap-2">
+              <button type="button" className="btn-secondary min-h-9! px-3! text-xs" onClick={() => setPicked(allPicked ? new Set() : new Set(ids))}>
+                {allPicked ? "Select none" : "Select all"}
+              </button>
+              <button type="button" className="btn-secondary min-h-9! px-3! text-xs" onClick={stopSelecting}>
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="btn-secondary min-h-9! px-3! text-xs" onClick={() => setSelecting(true)}>
+              Select
+            </button>
+          )}
+        </div>
+        <ul className="space-y-2">
+          {list.map((e) => {
+            const on = picked.has(e.id);
+            const meta = (
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{e.role || "Interview"}</span>
+                <span className="block text-xs text-muted">
+                  {dateFmt(e.createdAt)} · <span className="capitalize">{e.level}</span> · {e.count} question{e.count === 1 ? "" : "s"}
+                  <span className="hidden sm:inline"> · {e.kinds.map((k) => kindLabel[k]).join(", ")}</span>
+                </span>
+              </span>
+            );
+            const pill = <span className={`shrink-0 rounded-full px-2.5 py-1 text-sm font-bold ${pctTone(e.pct)}`}>{e.pct}%</span>;
+            return (
+              <li key={e.id} className={`card flex items-center gap-2 p-0! ${selecting && on ? "border-brand! bg-brand/5!" : ""}`}>
+                {selecting ? (
+                  // The whole row is the checkbox label, so it is easy to tap on a phone.
+                  <label className="flex min-h-14 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-card p-3 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[var(--ring)] sm:p-4">
+                    <input type="checkbox" className="size-5 shrink-0 accent-brand" checked={on} onChange={() => togglePick(e.id)} />
+                    {pill}
+                    {meta}
+                  </label>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => open(e)}
+                      disabled={opening === e.id}
+                      className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-card p-3 text-left hover:bg-surface-2 sm:p-4"
+                    >
+                      {pill}
+                      {meta}
+                      {opening === e.id ? <Spinner /> : <span aria-hidden="true" className="text-muted">›</span>}
+                    </button>
+                    <button
+                      type="button"
+                      className="mr-1 grid size-11 shrink-0 place-items-center rounded-control text-muted hover:bg-danger/10 hover:text-danger"
+                      aria-label={`Delete ${e.role || "interview"} from ${dateFmt(e.createdAt)}`}
+                      title="Delete"
+                      onClick={() => void remove([e.id])}
+                    >
+                      <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
+                      </svg>
+                    </button>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+
+        {selecting ? (
+          // Sticks to the bottom of the screen on phones, so it stays reachable while scrolling the list.
+          <div className="sticky bottom-0 -mx-4 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:rounded-control sm:border">
+            <span className="text-sm" aria-live="polite">
+              <b>{selected.length}</b> selected
+            </span>
+            <button
+              type="button"
+              className="btn-primary bg-danger! hover:bg-danger/90!"
+              disabled={!selected.length}
+              onClick={async () => {
+                await remove(selected);
+                stopSelecting();
+              }}
+            >
+              Delete{selected.length ? ` ${selected.length}` : ""}
+            </button>
+          </div>
+        ) : (
+          <button
+            className="min-h-11 text-sm font-medium text-danger underline underline-offset-2"
+            onClick={() => {
+              if (confirm("Delete all saved interviews from this browser? This can't be undone.")) clearHistory().catch(() => notifyError("Couldn't clear history"));
+            }}
+          >
+            Clear all history
+          </button>
+        )}
+      </section>
+
+      <SharedLinks />
+    </div>
+  );
+}
+
+function PastReport({ entry, onBack }: { entry: HistoryEntry; onBack: () => void }) {
+  return (
+    <div className="space-y-5">
+      <div className="print:hidden">
+        <button className="min-h-11 text-sm font-medium text-brand" onClick={onBack}>
+          ‹ All interviews
         </button>
-        <button className="btn-secondary" onClick={() => window.print()}>
-          Save as PDF
-        </button>
-        <button className="btn-secondary" onClick={onReset}>
-          Use another resume
+        <h1 className="text-xl font-bold">{entry.role || "Interview"}</h1>
+        <p className="text-sm text-muted">
+          {dateFmt(entry.createdAt)} · <span className="capitalize">{entry.level}</span>
+        </p>
+      </div>
+      <ReportStep
+        results={entry.results}
+        actions={
+          <>
+            <button className="btn-primary" onClick={onBack}>
+              Back to history
+            </button>
+            <ShareButton report={entry} />
+            <button className="btn-secondary" onClick={() => window.print()}>
+              Save as PDF
+            </button>
+          </>
+        }
+      />
+    </div>
+  );
+}
+
+/* ---------- Share by link + access code ---------- */
+const SHARES_CHANGED = "shares-changed";
+
+function ShareIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="18" cy="5" r="3" />
+      <circle cx="6" cy="12" r="3" />
+      <circle cx="18" cy="19" r="3" />
+      <path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4" />
+    </svg>
+  );
+}
+
+const copy = (text: string, what: string) =>
+  navigator.clipboard
+    .writeText(text)
+    .then(() => toast.success(`${what} copied`))
+    .catch(() => notifyError(`Couldn't copy the ${what.toLowerCase()}`, "Select it and copy it by hand."));
+
+function ShareButton({ report }: { report: SharedReport }) {
+  const [busy, setBusy] = useState(false);
+  const [made, setMade] = useState<CreatedShare | null>(null);
+  async function share() {
+    setBusy(true);
+    try {
+      setMade(await createShare(report));
+      window.dispatchEvent(new Event(SHARES_CHANGED));
+    } catch {
+      notifyError("Couldn't create the link", "Try again, or use Save as PDF.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button className="btn-secondary" onClick={share} disabled={busy}>
+        {busy ? <Spinner /> : <ShareIcon />}
+        Share link
+      </button>
+      {made && <ShareDialog share={made} onClose={() => setMade(null)} />}
+    </>
+  );
+}
+
+/** Shows a new link and its access code. The code is shown only here, once. */
+function ShareDialog({ share, onClose }: { share: CreatedShare; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) d.showModal();
+  }, []);
+  const canShareSheet = typeof navigator !== "undefined" && typeof navigator.share === "function";
+  const code = formatCode(share.code);
+  return (
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onClick={(e) => e.target === ref.current && onClose()}
+      aria-labelledby="share-title"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(100%-2rem,30rem)] overflow-y-auto overscroll-contain rounded-card border border-border bg-surface p-0 text-fg shadow-card backdrop:bg-black/50 backdrop:backdrop-blur-sm"
+    >
+      <div className="space-y-4 p-5">
+        <div>
+          <h2 id="share-title" className="text-lg font-semibold">
+            Share this report
+          </h2>
+          <p className="mt-1 text-sm text-muted">The viewer needs the link and the access code. Send the code separately, for example in another message.</p>
+        </div>
+
+        <div>
+          <p className="label">1. Link</p>
+          <div className="flex gap-2">
+            <input readOnly aria-label="Share link" className="field min-w-0 font-mono text-xs" value={share.url} onFocus={(e) => e.target.select()} />
+            {canShareSheet ? (
+              <button
+                type="button"
+                className="btn-secondary shrink-0 px-3!"
+                onClick={() => navigator.share({ title: "Mock interview report", url: share.url }).catch(() => {})}
+              >
+                <ShareIcon />
+                <span className="sr-only sm:not-sr-only">Send</span>
+              </button>
+            ) : null}
+            <button type="button" className="btn-secondary shrink-0 px-3!" onClick={() => copy(share.url, "Link")}>
+              Copy
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <p className="label">2. Access code</p>
+          <div className="flex items-center gap-2">
+            <output aria-label="Access code" className="flex-1 select-all rounded-control border border-border bg-surface-2 px-3 py-2.5 text-center font-mono text-xl font-bold tracking-[0.2em]">
+              {code}
+            </output>
+            <button type="button" className="btn-secondary shrink-0 px-3!" onClick={() => copy(code, "Code")}>
+              Copy
+            </button>
+          </div>
+          <p className="hint">Write it down now: it is shown only once.</p>
+        </div>
+
+        <p className="rounded-control bg-surface-2 p-3 text-xs text-muted">
+          {share.kind === "short"
+            ? `Anyone with both can see this report, including your answers. You can revoke the link any time in History. It stops working after ${share.expiresInDays ?? 180} days.`
+            : "The report is encrypted inside the link, so it can't be read without the code. Links like this can't be revoked, because nothing is stored on a server."}
+        </p>
+
+        <button type="button" className="btn-primary w-full" onClick={onClose}>
+          Done
         </button>
       </div>
+    </dialog>
+  );
+}
+
+/** Opens a share link: asks for the access code, then shows the report read-only. */
+function SharedView({ target, onLeave }: { target: ShareTarget; onLeave: () => void }) {
+  const [report, setReport] = useState<SharedReport | null>(null);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [gone, setGone] = useState("");
+
+  // A revoked or expired link says so before asking for a code.
+  useEffect(() => {
+    shareExists(target).catch((e) => setGone(e instanceof Error ? e.message : "Couldn't load this shared report."));
+  }, [target]);
+
+  async function submit() {
+    setBusy(true);
+    setError("");
+    try {
+      setReport(await openShare(target, code));
+    } catch (e) {
+      if (e instanceof ShareError && e.opts.gone) setGone(e.message);
+      else if (e instanceof ShareError && e.opts.triesLeft !== undefined) setError(`${e.message} ${e.opts.triesLeft} tr${e.opts.triesLeft === 1 ? "y" : "ies"} left.`);
+      else setError(e instanceof Error ? e.message : "Couldn't open this shared report.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const leave = (
+    <button className="btn-secondary w-full sm:w-auto" onClick={onLeave}>
+      Practice your own interview
+    </button>
+  );
+
+  if (gone)
+    return (
+      <div className="card space-y-3 text-center">
+        <p className="text-lg font-semibold">This report isn&apos;t available</p>
+        <p className="text-sm text-muted">{gone}</p>
+        {leave}
+      </div>
+    );
+
+  if (!report)
+    return (
+      <form
+        className="card mx-auto max-w-md space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <div className="text-center">
+          <span className="mx-auto grid size-12 place-items-center rounded-full bg-brand/10 text-brand" aria-hidden="true">
+            <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="4" y="11" width="16" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+          </span>
+          <h1 className="mt-3 text-xl font-bold">A protected interview report</h1>
+          <p className="mt-1 text-sm text-muted">Enter the access code the person who shared it gave you.</p>
+        </div>
+        <div>
+          <label htmlFor="access-code" className="label">
+            Access code
+          </label>
+          <input
+            id="access-code"
+            className="field text-center font-mono text-xl tracking-[0.2em] uppercase"
+            placeholder="XXXX-XXXX"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            inputMode="text"
+            maxLength={12}
+            autoFocus
+            aria-invalid={!!error}
+            aria-describedby={error ? "access-error" : undefined}
+          />
+          {error && (
+            <p id="access-error" role="alert" className="mt-2 text-sm text-danger">
+              {error}
+            </p>
+          )}
+        </div>
+        <button className="btn-primary w-full" disabled={busy || code.replace(/[^0-9a-z]/gi, "").length < 8}>
+          {busy ? (
+            <>
+              <Spinner /> Checking…
+            </>
+          ) : (
+            "View report"
+          )}
+        </button>
+        <div className="text-center">{leave}</div>
+      </form>
+    );
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-control border border-brand/30 bg-brand/5 p-4 text-sm print:hidden">
+        <p className="font-medium">Shared interview report</p>
+        <p className="text-muted">
+          {report.role || "Interview"} · <span className="capitalize">{report.level}</span>
+          {report.createdAt ? ` · ${dateFmt(report.createdAt)}` : ""}
+        </p>
+      </div>
+      <ReportStep
+        results={report.results}
+        actions={
+          <>
+            <button className="btn-primary" onClick={onLeave}>
+              Practice your own interview
+            </button>
+            <button className="btn-secondary" onClick={() => window.print()}>
+              Save as PDF
+            </button>
+          </>
+        }
+      />
+    </div>
+  );
+}
+
+/** Links shared online from this browser, with Revoke. */
+function SharedLinks() {
+  const { mode } = useStorage();
+  const [shares, setShares] = useState<MyShare[] | null>(null);
+  const [error, setError] = useState("");
+  const [revoking, setRevoking] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode !== "online") return;
+    let live = true;
+    const load = () =>
+      listMyShares()
+        .then((s) => {
+          if (!live) return;
+          setShares(s);
+          setError("");
+        })
+        .catch((e) => live && setError(e instanceof Error ? e.message : "Couldn't load your shared links."));
+    void load();
+    window.addEventListener(SHARES_CHANGED, load);
+    return () => {
+      live = false;
+      window.removeEventListener(SHARES_CHANGED, load);
+    };
+  }, [mode]);
+
+  if (mode !== "online" || (!error && !shares?.length)) return null;
+
+  return (
+    <section className="card space-y-3" aria-labelledby="links-title">
+      <div>
+        <h2 id="links-title" className="text-lg font-semibold">
+          Shared links
+        </h2>
+        <p className="text-sm text-muted">People with a link and its code can see that report. Revoke a link to stop it working right away.</p>
+      </div>
+      {error && <p className="text-sm text-danger">{error}</p>}
+      <ul className="divide-y divide-border rounded-control border border-border">
+        {shares?.map((s) => (
+          <li key={s.id} className="flex flex-wrap items-center gap-2 p-3">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium">{s.role || "Interview"}</span>
+              <span className="block text-xs text-muted">
+                Shared {dateFmt(s.createdAt)} · expires {new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(s.expiresAt)}
+              </span>
+            </span>
+            <div className="flex w-full gap-2 sm:w-auto">
+              <button type="button" className="btn-secondary min-h-11 flex-1 px-3! text-xs sm:flex-none" onClick={() => copy(shortUrl(s.id), "Link")}>
+                Copy link
+              </button>
+              <button
+                type="button"
+                className="btn-secondary min-h-11 flex-1 px-3! text-xs text-danger! sm:flex-none"
+                disabled={revoking === s.id}
+                onClick={async () => {
+                  if (!confirm("Revoke this link? Anyone who has it will no longer be able to open the report.")) return;
+                  setRevoking(s.id);
+                  try {
+                    await revokeShare(s.id);
+                    setShares((list) => list?.filter((x) => x.id !== s.id) ?? null);
+                    toast.success("Link revoked");
+                  } catch (e) {
+                    notifyError("Couldn't revoke the link", e instanceof Error ? e.message : undefined);
+                  } finally {
+                    setRevoking(null);
+                  }
+                }}
+              >
+                {revoking === s.id ? <Spinner /> : null} Revoke
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="hint">Lost a code? Revoke that link and share the report again to get a new one.</p>
+    </section>
+  );
+}
+
+/* ---------- Where history is kept: online (MongoDB) or this device (IndexedDB) ---------- */
+function StoragePanel() {
+  const { serverOnline, preferOnline, mode } = useStorage();
+  const [code, setCode] = useState("");
+  const [showCode, setShowCode] = useState(false);
+  const [onDevice, setOnDevice] = useState(0);
+  const [uploading, setUploading] = useState(false);
+
+  // How many interviews are only on this device, to offer uploading them.
+  useEffect(() => {
+    if (mode !== "online") return;
+    let live = true;
+    localCount()
+      .then((n) => live && setOnDevice(n))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [mode]);
+
+  if (serverOnline === null) return null;
+
+  const online = mode === "online";
+  return (
+    <div className="rounded-control border border-border bg-surface p-3 text-sm sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="flex items-center gap-2">
+          <span className={`size-2 shrink-0 rounded-full ${online ? "bg-success" : "bg-muted/60"}`} aria-hidden="true" />
+          <span>
+            <b>{online ? "Saved online" : "Saved on this device"}</b>
+            <span className="block text-xs text-muted">
+              {online ? "Open the same history on another device with your sync code." : serverOnline ? "Only this browser can see it." : "Only this browser can see it. Online storage isn't set up on this server."}
+            </span>
+          </span>
+        </p>
+        {serverOnline && (
+          <label className="flex min-h-11 cursor-pointer items-center gap-2">
+            <input type="checkbox" className="size-5 accent-brand" checked={preferOnline} onChange={(e) => setPreferOnline(e.target.checked)} />
+            <span className="font-medium">Save online</span>
+          </label>
+        )}
+      </div>
+
+      {online && (
+        <details className="mt-2">
+          <summary className="min-h-11 cursor-pointer py-2 font-medium text-brand">Sync code and other devices</summary>
+          <div className="space-y-3 pt-1">
+            <p className="text-xs text-muted">This code is the key to your online history. Anyone who has it can see and delete it, so keep it private.</p>
+            <div className="flex gap-2">
+              <input readOnly aria-label="Your sync code" className="field font-mono text-xs" type={showCode ? "text" : "password"} value={ownerKey()} />
+              <button type="button" className="btn-secondary shrink-0 px-3!" onClick={() => setShowCode(!showCode)}>
+                {showCode ? "Hide" : "Show"}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary shrink-0 px-3!"
+                onClick={() =>
+                  navigator.clipboard
+                    .writeText(ownerKey())
+                    .then(() => toast.success("Sync code copied"))
+                    .catch(() => notifyError("Couldn't copy the code"))
+                }
+              >
+                Copy
+              </button>
+            </div>
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!isValidSyncCode(code)) return notifyError("That isn't a valid sync code");
+                applySyncCode(code);
+                setCode("");
+                toast.success("Now showing that device's history");
+              }}
+            >
+              <label htmlFor="sync-code" className="sr-only">
+                Sync code from another device
+              </label>
+              <input id="sync-code" className="field font-mono text-xs" placeholder="Paste a code from another device" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" />
+              <button className="btn-secondary shrink-0" disabled={!code.trim()}>
+                Use
+              </button>
+            </form>
+          </div>
+        </details>
+      )}
+
+      {online && onDevice > 0 && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+          <p className="text-xs text-muted">
+            {onDevice} interview{onDevice === 1 ? " is" : "s are"} saved only on this device.
+          </p>
+          <button
+            type="button"
+            className="btn-secondary min-h-9! px-3! text-xs"
+            disabled={uploading}
+            onClick={async () => {
+              setUploading(true);
+              try {
+                const n = await uploadLocalHistory();
+                toast.success(`Uploaded ${n} interview${n === 1 ? "" : "s"}`, { description: "They're now in your online history." });
+                setOnDevice(0);
+              } catch (e) {
+                notifyError("Couldn't upload", e instanceof Error ? e.message : undefined);
+              } finally {
+                setUploading(false);
+              }
+            }}
+          >
+            {uploading ? <Spinner /> : null} Move to online history
+          </button>
+        </div>
+      )}
     </div>
   );
 }

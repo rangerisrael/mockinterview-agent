@@ -110,6 +110,45 @@ Designed with the `ui-design` skill (`../.claude/skills/ui-design`).
 - **Privacy blur:** resume details (name, headline, years, skills on the "Resume analyzed" card, and the uploaded file name) are blurred by default. "Show resume" / "Hide resume" in the header or on the card toggles them everywhere (shared via `PrivacyContext`). While hidden, the text is also hidden from screen readers ("Name hidden") and cannot be selected.
 - **Print:** "Save as PDF" prints the report with all answers expanded and the controls hidden.
 
+## History and share links
+
+Two storage modes, picked automatically:
+
+| | Local (default) | Online |
+|---|---|---|
+| When | `MONGODB_URI` not set, or the user unticks **Save online** | `MONGODB_URI` set on the server |
+| History | Browser IndexedDB via `localforage` | MongoDB `history` collection, through `/api/history` |
+| Share links | `/#r=<data>`: the report encrypted with the access code inside the link; nothing stored, can't be revoked | `/#s=<id>`: short link; copy kept in `shares` for 180 days (TTL index), revocable |
+| Other devices | No | Yes, with the sync code |
+
+- **What's saved:** only interviews that reach the report. Saved: role, level, question types, overall %, and per question the prompt, answer, score and feedback. Never saved: resume text, name, profile, AI keys. The newest 100 per browser (or per owner online) are kept.
+- **No accounts.** Each browser makes a random owner key (`localStorage["mock-interview.owner"]`) and sends it as `x-owner`. The server stores only its SHA-256, and every query is filtered by it, so one key can't list, read, overwrite or delete another key's entries. The key is shown in History as the **sync code**: paste it on another device to see the same history. Anyone with the code can see and delete that history.
+- **Fallback:** if MongoDB can't be reached when saving, the interview is saved on the device and the user is told. When online, History offers to move device-only interviews to online history.
+- **History view** (header button; icon-only on phones): storage status and the Save online toggle, a progress summary, a bar chart of the last 12 scores, and the list. Open an entry to see its report; delete one with its trash icon, or **Select** several (or Select all) and delete them together. Deletes show an Undo toast; "Clear all history" asks first.
+- **Share link + access code.** Every report the user owns has **Share link**. It opens a dialog with the link and an 8-character access code (`XXXX-XXXX`, no look-alike characters), shown only once. The viewer needs both: opening the link asks for the code before anything is shown. Send the code separately from the link.
+  - Online: the server stores only an scrypt hash of the code and returns the report only for the right code. 10 wrong codes lock the link for 15 minutes (atomic counter). The sharer sees **Shared links** in History and can **Revoke** any link; it stops working at once. A lost code can't be recovered: revoke and share again.
+  - Local: the report is deflated and encrypted (PBKDF2-SHA256, 250k iterations → AES-256-GCM) with the code, inside the link. There is no attempt limit, so the iteration count is what slows guessing.
+  - The id or data sits after `#`, which browsers don't send when loading the page. A revoked, expired or cut-off link shows "This report isn't available".
+
+### Setting up online storage
+
+1. Create a free MongoDB Atlas cluster and a database user. You don't need to create the database or collections: the app creates `mock-interview` with its `history` and `shares` collections and indexes on first use.
+2. Set `MONGODB_URI` (and optionally `MONGODB_DB`, default `mock-interview`) in `.env.local`, and in Vercel under Project → Settings → Environment Variables.
+3. In Atlas → Network Access, allow your own IP for local development. Vercel's functions don't have fixed IPs, so production needs `0.0.0.0/0` (the password still protects the database) or a Vercel ↔ Atlas integration.
+
+| Route | Purpose |
+|---|---|
+| `GET /api/storage` | `{ online }`: whether `MONGODB_URI` is set |
+| `GET /api/history` | This owner's entries (summaries) |
+| `POST /api/history` | Save an entry (with `id`: restore after Undo) |
+| `DELETE /api/history` | `{ ids }` or `{ all: true }` |
+| `GET /api/history/[id]` | One full entry |
+| `POST /api/share` | Create a share (owner key) → `{ id, code }`; the code is returned only here |
+| `GET /api/share` | This owner's shared links |
+| `GET /api/share/[id]` | `{ protected: true }` if the link exists (no report data) |
+| `POST /api/share/[id]` | `{ code }` → the report; 403 with `triesLeft`, 429 when locked |
+| `DELETE /api/share/[id]` | Revoke (owner only) |
+
 ## Structure
 
 | Path | Purpose |
@@ -126,10 +165,16 @@ Designed with the `ui-design` skill (`../.claude/skills/ui-design`).
 | `components/Interviewer3D.tsx` | three.js scene: FBX loading, Mixamo → POLYGON retargeting, clip blending |
 | `lib/avatars.ts` | Avatar list, clip paths, bone map |
 | `lib/speech.ts` | Browser text-to-speech, voice picking, spoken scripts, voice dictation |
+| `lib/history.ts` | History in IndexedDB or online (MongoDB), mode switch, owner key / sync code, `useHistory` synced across tabs |
+| `lib/share.ts` | Share links + access codes: short `#s=` (online) or encrypted `#r=` (deflate + AES-GCM); list / revoke |
+| `lib/accessCode.ts` | Access code generation, normalizing and formatting |
+| `lib/report.ts` | Stored report shape, zod schemas shared by browser and server, `slimResults`, `scorePct` |
+| `lib/mongo.ts` | Server-only MongoDB client (cached), collections, owner-key hashing |
+| `app/api/storage`, `app/api/history`, `app/api/share` | Online storage routes |
 
 ## Notes
 
-- Resume text is only sent to the configured AI provider when an API key is set; nothing is stored on disk or in a database.
+- Resume text is only sent to the configured AI provider when an API key is set; nothing is stored on disk. Finished reports go to the browser (IndexedDB), or to MongoDB when `MONGODB_URI` is set; see History and share links.
 - This Next.js version enables `cacheComponents`, so route files must not export `runtime`.
 - Behavioral questions are scored on STAR elements (situation, task, action, result, lesson).
 - Related Claude Code skills live in `../.claude/skills/` (resume-intake, mock-interview, interview-quiz).
@@ -139,4 +184,4 @@ Designed with the `ui-design` skill (`../.claude/skills/ui-design`).
 - Scanned (image-only) PDFs are not supported (no OCR).
 - Offline scoring is keyword-based and approximate.
 - Tested live with OpenAI (`gpt-4o-mini`) for profile extraction, question generation in all three modes, and answer scoring. The Anthropic path is type-checked only.
-- Ideas: session history, a neutral "Standing Idle" Mixamo clip instead of the corrected "Sad Idle", premium AI voices with the user's own key.
+- Ideas: a neutral "Standing Idle" Mixamo clip instead of the corrected "Sad Idle", premium AI voices with the user's own key.
