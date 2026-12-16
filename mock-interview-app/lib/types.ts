@@ -63,6 +63,12 @@ export interface SetupOptions {
   kinds: QuestionKind[];
   /** Number of coding challenges, used when `kinds` includes "coding". */
   codingCount: number;
+  /** Talking 3D interviewer: an avatar id from lib/avatars, or "off". */
+  interviewer: string;
+  /** Browser voice (voiceURI); empty = pick automatically. */
+  voiceURI: string;
+  /** Speech rate, 0.8-1.25. */
+  speechRate: number;
 }
 
 export interface Result {

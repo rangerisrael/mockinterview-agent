@@ -22,5 +22,9 @@ next-env.d.ts
 .DS_Store
 Thumbs.db
 
+# Licensed 3D assets (Synty POLYGON pack): local only, never pushed to a public repo
+mock-interview-app/public/mixamo/Polygon/
+mock-interview-app/public/avatars/polygon/
+
 # Local Claude Code settings
 .claude/settings.local.json

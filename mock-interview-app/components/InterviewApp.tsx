@@ -6,6 +6,20 @@ import { isRunnable, runTests, type RunOutcome } from "@/lib/runTests";
 import CodeEditor from "./CodeEditor";
 import { AISettingsButton } from "./AISettings";
 import { aiHeaders, openAISettings, useAISettings } from "@/lib/aiSettings";
+import { InterviewerPanel, InterviewerPicker, type Cue } from "./Interviewer";
+import { avatarById } from "@/lib/avatars";
+import {
+  canSpeak,
+  feedbackSpeech,
+  introSpeech,
+  pickVoice,
+  questionSpeech,
+  speak,
+  stopSpeaking,
+  useCanDictate,
+  useDictation,
+  useVoices,
+} from "@/lib/speech";
 
 type Step = "upload" | "setup" | "session" | "report";
 
@@ -148,6 +162,9 @@ export default function InterviewApp() {
     focusSkills: [],
     kinds: ["technical", "behavioral", "coding"],
     codingCount: 1,
+    interviewer: "business-f",
+    voiceURI: "",
+    speechRate: 1,
   });
   const [questions, setQuestions] = useState<Question[]>([]);
   const [results, setResults] = useState<Result[]>([]);
@@ -723,6 +740,13 @@ function SetupStep(props: {
           </div>
         </div>
 
+        <InterviewerPicker
+          value={options.interviewer}
+          voiceURI={options.voiceURI}
+          rate={options.speechRate}
+          onChange={(v) => setOptions({ ...options, ...v })}
+        />
+
         <details>
           <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium text-brand">Add a job description (optional)</summary>
           <label htmlFor="jd" className="label mt-1">
@@ -787,10 +811,79 @@ function SessionStep({
   const q = questions[i];
   const isCoding = q.type === "coding";
   const canRun = isCoding && isRunnable(q.language) && !!q.functionName && !!q.tests?.length;
-  // Coding challenges get three times the configured time.
-  const limit = isCoding ? options.timePerQuestion * 3 : options.timePerQuestion;
-  const left = limit ? Math.max(0, limit - Math.floor((now - startedAt) / 1000)) : 0;
   const isLast = i + 1 >= questions.length;
+
+  // Talking interviewer: reads questions aloud; the timer waits until it finishes.
+  const interviewer = options.interviewer !== "off";
+  const avatar = avatarById(options.interviewer);
+  const voices = useVoices();
+  const [muted, setMuted] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [caption, setCaption] = useState("");
+  const [cue, setCue] = useState<Cue>(null);
+  const voiceOn = interviewer && !muted && canSpeak();
+
+  function say(text: string, opts: { restartTimer?: boolean; cue?: Cue; force?: boolean } = {}) {
+    setCaption(text);
+    if (!(opts.force ? interviewer && canSpeak() : voiceOn)) return;
+    speak(text, {
+      voice: pickVoice(voices, avatar.voice, options.voiceURI),
+      rate: options.speechRate,
+      onStart: () => {
+        setSpeaking(true);
+        if (opts.cue) setCue(opts.cue);
+      },
+      onEnd: () => {
+        setSpeaking(false);
+        if (opts.restartTimer) {
+          setStartedAt(Date.now());
+          setNow(Date.now());
+        }
+      },
+    });
+  }
+
+  function askQuestion(withIntro: boolean, force = false) {
+    const intro = withIntro ? `${introSpeech(avatar.name, avatar.title, options.role, questions.length)} ` : "";
+    say(intro + questionSpeech(q, i, questions.length), {
+      // Re-reading after the answer was scored must not reset the finished timer.
+      restartTimer: !evaluation,
+      cue: withIntro ? { kind: "greet", key: Date.now() } : null,
+      force,
+    });
+  }
+
+  useEffect(() => {
+    if (!interviewer) return;
+    // Deferred so the state updates in say() don't run synchronously inside the effect.
+    const id = setTimeout(() => askQuestion(i === 0), 150);
+    return () => {
+      clearTimeout(id);
+      stopSpeaking();
+      setSpeaking(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [i, interviewer]);
+
+  function toggleMute() {
+    if (!muted) {
+      stopSpeaking();
+      setSpeaking(false);
+    }
+    setMuted(!muted);
+  }
+
+  const dictation = useDictation((t) => {
+    const nextText = `${answerRef.current}${answerRef.current && !/\s$/.test(answerRef.current) ? " " : ""}${t}`;
+    answerRef.current = nextText;
+    setAnswer(nextText);
+  });
+  const canDictate = useCanDictate();
+
+  // Coding challenges get three times the configured time; paused while the question is read.
+  const limit = isCoding ? options.timePerQuestion * 3 : options.timePerQuestion;
+  const timerPaused = speaking && voiceOn;
+  const left = limit ? (timerPaused ? limit : Math.max(0, limit - Math.floor((now - startedAt) / 1000))) : 0;
 
   async function runCode() {
     if (!canRun) return;
@@ -825,6 +918,8 @@ function SessionStep({
       const ev = await post<Evaluation>("/api/evaluate", { question: q, answer: value, role: options.role, level: options.level, tests });
       if (timedOut) ev.feedback = `Time's up. ${ev.feedback}`;
       setEvaluation(ev);
+      dictation.stop();
+      if (interviewer) say(feedbackSpeech(ev, isLast), { cue: isLast ? { kind: "handshake", key: Date.now() } : null });
       setResults((r) => [...r, { question: q, answer: value, evaluation: ev, secondsUsed, timedOut }]);
     } finally {
       setBusy(false);
@@ -832,7 +927,11 @@ function SessionStep({
   }
 
   function next() {
-    if (isLast) return onDone(results);
+    dictation.stop();
+    if (isLast) {
+      stopSpeaking();
+      return onDone(results);
+    }
     const starter = questions[i + 1].starterCode ?? "";
     setI(i + 1);
     setAnswer(starter);
@@ -850,21 +949,21 @@ function SessionStep({
 
   // Countdown display.
   useEffect(() => {
-    if (!limit || evaluation) return;
+    if (!limit || evaluation || timerPaused) return;
     const id = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(id);
-  }, [limit, evaluation, i]);
+  }, [limit, evaluation, i, timerPaused]);
 
   // Auto-submit at the deadline (reads the latest typed text from a ref).
   useEffect(() => {
-    if (!limit || evaluation) return;
+    if (!limit || evaluation || timerPaused) return;
     const id = setTimeout(
       () => void submit(q.type === "mcq" ? "-1" : answerRef.current, true),
       Math.max(0, startedAt + limit * 1000 - Date.now()),
     );
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [limit, evaluation, startedAt, i]);
+  }, [limit, evaluation, startedAt, i, timerPaused]);
 
   // Keyboard shortcuts: A-D or 1-4 pick an option.
   useEffect(() => {
@@ -907,6 +1006,32 @@ function SessionStep({
           <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${(doneCount / questions.length) * 100}%` }} />
         </div>
       </div>
+
+      {interviewer && (
+        <InterviewerPanel
+          avatarId={options.interviewer}
+          speaking={speaking}
+          cue={cue}
+          caption={caption}
+          muted={muted || !canSpeak()}
+          onToggleMute={toggleMute}
+          onRepeat={() => {
+            setMuted(false);
+            askQuestion(false, true);
+          }}
+          status={
+            speaking && voiceOn
+              ? "Speaking"
+              : busy
+                ? "Reviewing"
+                : dictation.listening
+                  ? "Hearing you"
+                  : evaluation
+                    ? "Done"
+                    : "Your turn"
+          }
+        />
+      )}
 
       <section className="card space-y-5" aria-labelledby="q-title">
         <div className="flex flex-wrap gap-2 text-xs">
@@ -1021,11 +1146,40 @@ function SessionStep({
               }}
             />
             {!evaluation && (
-              <p className="hint flex justify-between">
-                <span>{words} words</span>
-                <span className="hidden sm:inline">Ctrl + Enter to submit</span>
+              <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                {canDictate ? (
+                  <button
+                    type="button"
+                    className={`btn-secondary min-h-9! px-3! py-1! text-xs ${dictation.listening ? "border-danger! text-danger!" : ""}`}
+                    onClick={dictation.listening ? dictation.stop : dictation.start}
+                    disabled={busy}
+                    aria-pressed={dictation.listening}
+                  >
+                    <span
+                      className={`size-2 rounded-full ${dictation.listening ? "bg-danger motion-safe:animate-pulse" : "bg-muted/60"}`}
+                      aria-hidden="true"
+                    />
+                    <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                      <rect x="9" y="3" width="6" height="11" rx="3" />
+                      <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+                    </svg>
+                    {dictation.listening ? "Stop recording" : "Answer by voice"}
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <p className="hint m-0! flex gap-3">
+                  <span>{words} words</span>
+                  <span className="hidden sm:inline">Ctrl + Enter to submit</span>
+                </p>
+              </div>
+            )}
+            {dictation.listening && dictation.interim && (
+              <p className="mt-1 text-sm italic text-muted" aria-live="polite">
+                {dictation.interim}…
               </p>
             )}
+            {dictation.error && <p className="mt-1 text-sm text-danger">{dictation.error}</p>}
           </div>
         )}
 
