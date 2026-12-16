@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { Toaster } from "sonner";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -40,6 +41,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           Skip to content
         </a>
         {children}
+        {/* Error and warning toasts (AI key problems, failed requests). Placed below the header so
+            they never cover the AI settings button they point to. */}
+        <Toaster
+          position="top-center"
+          offset={{ top: 80 }}
+          mobileOffset={{ top: 72, left: 12, right: 12 }}
+          theme="system"
+          richColors
+          closeButton
+          visibleToasts={3}
+        />
       </body>
     </html>
   );

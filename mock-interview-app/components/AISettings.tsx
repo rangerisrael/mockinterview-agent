@@ -9,10 +9,14 @@ import {
   clearAISettings,
   maskKey,
   saveAISettings,
+  setAIProblem,
+  useAIProblem,
   useAISettings,
   type AISettings,
   type ProviderId,
 } from "@/lib/aiSettings";
+import { describeAIProblem } from "@/lib/aiErrors";
+import { notifyError } from "@/lib/notify";
 
 type Status = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; text: string } | { kind: "error"; text: string };
 
@@ -30,14 +34,27 @@ export function AISettingsButton() {
     return () => window.removeEventListener(OPEN_AI_SETTINGS, show);
   }, []);
 
+  const problem = useAIProblem();
   const label = settings?.key ? PROVIDER_INFO[settings.provider].name.replace("Google ", "").replace("Anthropic ", "") : "Add AI key";
-  const dot = settings?.key ? "bg-success" : "bg-warning";
+  // Red: the key can't work until fixed (rejected, no quota). Amber: temporary (rate limit, slow) or no key.
+  const serious = problem?.kind === "invalid_key" || problem?.kind === "quota" || problem?.kind === "model";
+  const dot = !settings?.key ? "bg-warning" : problem ? (serious ? "bg-danger" : "bg-warning") : "bg-success";
+  const status = settings?.key && problem ? describeAIProblem(problem) : null;
 
   return (
     <>
-      <button type="button" className="btn-secondary px-3!" onClick={() => setOpen(true)} aria-haspopup="dialog" title="AI settings">
+      <button
+        type="button"
+        className="btn-secondary px-3!"
+        onClick={() => setOpen(true)}
+        aria-haspopup="dialog"
+        title={status ? `${status.title}. Open AI settings.` : "AI settings"}
+      >
         <span className={`size-2 rounded-full ${dot}`} aria-hidden="true" />
-        <span className="sr-only sm:not-sr-only">{settings?.key ? `AI: ${label}` : label}</span>
+        <span className="sr-only sm:not-sr-only">
+          {settings?.key ? `AI: ${label}` : label}
+          {status && <span className={serious ? "text-danger" : "text-warning"}> · {status.badge}</span>}
+        </span>
         <span className="sm:hidden" aria-hidden="true">
           AI
         </span>
@@ -87,12 +104,18 @@ function AISettingsDialog({ onClose }: { onClose: () => void }) {
       const d = await res.json();
       if (d.ok) {
         setStatus({ kind: "ok", text: `Connected to ${d.provider}. ${d.models?.length ? `${d.models.length} models available.` : ""}` });
+        setAIProblem(null);
         setAutoModel(form.model ? "" : d.model);
         setModels(d.models ?? []);
         sessionStorage.setItem(MODELS_KEY, JSON.stringify({ provider: form.provider, list: d.models ?? [] }));
+      } else if (d.aiError) {
+        // Explain the kind of failure (quota used up, rate limited, ...) instead of a raw status code.
+        const { title, text } = describeAIProblem(d.aiError);
+        setStatus({ kind: "error", text: `${title}. ${text}` });
       } else setStatus({ kind: "error", text: d.error ?? "Test failed." });
     } catch {
       setStatus({ kind: "error", text: "Could not reach the server." });
+      notifyError("Couldn't test your key", "The app's server did not answer. Check your connection and try again.");
     }
   }
 
