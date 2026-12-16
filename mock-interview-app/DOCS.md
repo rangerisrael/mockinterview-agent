@@ -43,6 +43,27 @@ Model JSON varies in casing and shape, so `app/api/questions/route.ts` normalize
 - AI challenges are cleaned up: one-line `{ }` starters are expanded to a multi-line stub, tests with truncated `...` values are dropped, network/fetch tasks lose their tests (reviewed by AI instead), and the prompt forbids network, timers and randomness.
 - The questions route normalizes AI test cases: if the starter function takes one parameter but a test spreads the array across several args, the args are wrapped (`fixArity`).
 
+## Talking interviewer (3D avatar + voice)
+
+Optional, chosen in setup under **Talking interviewer** (default: Maya; "Off" = text only).
+
+- **Characters:** six POLYGON Office characters (Maya, Daniel, Diana, Marcus, Priya, Leo) plus Mixamo's "Beta". The setup card shows a live preview that waves hello.
+- **Animation:** Mixamo clips in `public/mixamo/`: `Talking.fbx` and `Talking (1).fbx` (alternated while speaking), `Standing Greeting.fbx` (intro wave; its first frame is also the held **listening pose**, with breathing and an "mm-hmm" nod added in code) and `Shaking Hands 2.fbx` (end of the interview). Horizontal root motion is stripped so the avatar stays in frame. `Sad Idle.fbx` is no longer used: it is a dejected shuffle (weight shifts, head down) that looked wrong for an interviewer. You can delete it.
+- **Retargeting:** POLYGON characters use a different 55-bone rig. `components/Interviewer3D.tsx` animates a hidden Mixamo skeleton and copies it onto the POLYGON bones every frame (map in `lib/avatars.ts`, `POLYGON_BONES`) in two steps: (1) the same world-space rotation change since the rest pose, which keeps the bone's twist; (2) a swing so each limb points in exactly the same direction as the source limb (`AIM` map). Step 2 is needed because the two T-poses differ slightly. Without it, every gesture came out wrong: wide arms, splayed legs and a low wave. Verified side by side against Beta on the same frames; upper-arm direction vectors match exactly.
+- **Voice:** the browser's built-in speech (Web Speech API), so **no API key and no cost**. It reads an intro, each question (code is not read aloud; multiple-choice options are), and short spoken feedback after scoring, then says goodbye and offers a handshake on the last question. Pick the voice and pace in setup (Edge's "Online (Natural)" voices sound best). The voice is chosen by the avatar's gender unless one is picked.
+- **Timer:** pauses while the question is being read and starts when the interviewer stops talking. A watchdog ends the speech state if the browser never fires `end`.
+- **Talking motion:** Beta and the POLYGON characters have no mouth shapes, so speech is shown with the talking clips plus a head nod on every spoken word (`speechActivity.pulse`).
+- **Answer by voice:** a mic button on written answers dictates into the textbox (Chrome/Edge; hidden where unsupported). The interviewer stops talking when you start recording.
+- **Controls:** Repeat question, Voice on/off, live caption of what the interviewer said.
+- **Performance:** three.js loads only when an interviewer is shown (`next/dynamic`). The first view loads about 4.5 MB (Beta rig, talk and idle clips, character, texture); greeting, handshake and the second talk clip load in the background. Rendering pauses when the panel is off-screen or the tab is hidden. Reduced-motion users get the idle pose only.
+- **Fallbacks:** missing POLYGON files → Beta; missing Mixamo files or no WebGL → a 2D initial badge that pulses while speaking; no speech support → captions only.
+
+### Asset licensing (important)
+
+- `public/mixamo/Polygon/` (the Synty zips, 333 MB) and `public/avatars/polygon/` (the extracted characters and texture) are **gitignored**. Synty's licence doesn't allow redistributing raw assets in a public repo, and the zips exceed GitHub's 100 MB file limit. To set up on a new machine, extract from `POLYGON_Office_SourceFiles_v4.zip`: `SourceFiles/Characters/SK_Chr_{Business,Boss,Developer}_{Female,Male}_01.fbx` and `SourceFiles/Textures/PolygonOffice_Texture_01_A.png` into `public/avatars/polygon/`.
+- A deployment without those files still works and uses Beta.
+- The Mixamo FBX files are not committed yet. Committing them to a public repo also redistributes the raw files; decide before pushing.
+
 ## UI / UX
 
 Designed with the `ui-design` skill (`../.claude/skills/ui-design`).
@@ -67,6 +88,10 @@ Designed with the `ui-design` skill (`../.claude/skills/ui-design`).
 | `lib/runTests.ts` | Sandboxed Web Worker test runner for JavaScript challenges |
 | `lib/types.ts` | Shared types |
 | `components/InterviewApp.tsx` | Client UI: upload, setup, session, report |
+| `components/Interviewer.tsx` | Interviewer panel (session) and picker with preview, voice and pace (setup) |
+| `components/Interviewer3D.tsx` | three.js scene: FBX loading, Mixamo → POLYGON retargeting, clip blending |
+| `lib/avatars.ts` | Avatar list, clip paths, bone map |
+| `lib/speech.ts` | Browser text-to-speech, voice picking, spoken scripts, voice dictation |
 
 ## Notes
 
@@ -80,4 +105,4 @@ Designed with the `ui-design` skill (`../.claude/skills/ui-design`).
 - Scanned (image-only) PDFs are not supported (no OCR).
 - Offline scoring is keyword-based and approximate.
 - Tested live with OpenAI (`gpt-4o-mini`) for profile extraction, question generation in all three modes, and answer scoring. The Anthropic path is type-checked only.
-- Ideas: session history, timed mode, voice answers.
+- Ideas: session history, a neutral "Standing Idle" Mixamo clip instead of the corrected "Sad Idle", premium AI voices with the user's own key.
