@@ -3,6 +3,7 @@ import { z } from "zod";
 import { aiFor, type AI } from "@/lib/ai";
 import { fallbackCoding, fallbackQuestions } from "@/lib/fallback";
 import { MAX_QUESTIONS, skillPlan, type PlanPart } from "@/lib/plan";
+import type { AIProblem } from "@/lib/aiErrors";
 import type { Profile, Question, SetupOptions } from "@/lib/types";
 
 // Models vary casing/labels/shapes, so normalize instead of rejecting.
@@ -383,7 +384,7 @@ export async function POST(req: Request) {
       !done?.usedAI || (codingCount > 0 && !aiCoded),
       reasons,
       done?.note ?? "",
-      ai.userKeyErrors[0],
+      ai.problem,
     );
   }
 
@@ -411,10 +412,10 @@ export async function POST(req: Request) {
   }
   questions ??= fallbackQuestions(profile, options.mode, count, options.focusSkills, options.kinds);
   coding ??= fallbackCoding(options.focusSkills, codingCount);
-  return respond(questions, coding, usedFallback, reasons, note, ai.userKeyErrors[0]);
+  return respond(questions, coding, usedFallback, reasons, note, ai.problem);
 }
 
-function respond(questions: Question[], coding: Question[], usedFallback: boolean, reasons: string[], note: string, warning?: string) {
+function respond(questions: Question[], coding: Question[], usedFallback: boolean, reasons: string[], note: string, aiError: AIProblem | null) {
   // Coding challenges go after the warm-up questions, before behavioral ones.
   const tech = questions.filter((q) => q.category === "technical");
   const beh = questions.filter((q) => q.category === "behavioral");
@@ -423,7 +424,7 @@ function respond(questions: Question[], coding: Question[], usedFallback: boolea
     source: usedFallback ? "fallback" : "ai",
     reason: reasons.join(" "),
     note,
-    // Tell the user when their own key failed even if the offline bank covered for it.
-    warning,
+    // What went wrong with the user's key (quota used up, rate limited, ...), even if the offline bank covered for it.
+    aiError,
   });
 }
