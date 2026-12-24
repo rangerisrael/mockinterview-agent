@@ -49,12 +49,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           Skip to content
         </a>
         <Providers>{children}</Providers>
-        {/* Error and warning toasts (AI key problems, failed requests). Placed below the header so
-            they never cover the AI settings button they point to. */}
+        {/* Toasts (AI key problems, failed requests, history saves). Bottom-right, so they never cover
+            the header buttons or the step indicator. */}
         <Toaster
-          position="top-center"
-          offset={{ top: 80 }}
-          mobileOffset={{ top: 72, left: 12, right: 12 }}
+          position="bottom-right"
+          mobileOffset={{ bottom: 88, left: 12, right: 12 }}
           theme="system"
           richColors
           closeButton

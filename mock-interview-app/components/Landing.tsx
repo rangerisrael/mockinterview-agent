@@ -1,10 +1,11 @@
 "use client";
 
-import { motion, useReducedMotion, type Variants } from "framer-motion";
+import { motion } from "framer-motion";
 import { ClipboardCheck, FileText, Lightbulb, Timer } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { DISTANCE, fadeUp, staggerContainer, transition, useReduceMotion } from "@/lib/motion";
 
 /**
  * A fictional resume for "Try sample resume". Every detail is a placeholder: no real person or company.
@@ -38,15 +39,8 @@ B.S. Computer Science, State University (placeholder) | 2020
 PROJECTS
 - Open-source CLI that converts OpenAPI specs into typed API clients (TypeScript).`;
 
-const heroContainer: Variants = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.06, delayChildren: 0.02 } },
-};
-
-const heroItem: Variants = {
-  hidden: { opacity: 0, y: 10 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.25, ease: "easeOut" } },
-};
+const heroContainer = staggerContainer(0.06, 0.02);
+const heroItem = fadeUp;
 
 const TRUST = [
   { icon: Timer, label: "45-sec setup" },
@@ -88,7 +82,7 @@ const SCORES = [
 ];
 
 function ScoreBar({ label, value, delay }: { label: string; value: number; delay: number }) {
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   return (
     <div>
       <div className="mb-1.5 flex items-baseline justify-between text-sm">
@@ -100,7 +94,7 @@ function ScoreBar({ label, value, delay }: { label: string; value: number; delay
           className="h-full rounded-full bg-amber"
           initial={reduce ? false : { width: 0 }}
           animate={{ width: `${value}%` }}
-          transition={{ duration: 0.3, delay, ease: "easeOut" }}
+          transition={{ ...transition.slow, delay }}
           style={reduce ? { width: `${value}%` } : undefined}
         />
       </div>
@@ -116,9 +110,9 @@ export function SessionPreview() {
   return (
     <motion.section
       aria-labelledby="preview-title"
-      initial={{ opacity: 0, y: 12 }}
+      initial={{ opacity: 0, y: DISTANCE.md }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28, delay: 0.12, ease: "easeOut" }}
+      transition={{ ...transition.slow, delay: 0.12 }}
     >
       <Card className="gap-0 overflow-hidden py-0 shadow-[var(--card-shadow)]">
         <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-4 sm:px-6">
