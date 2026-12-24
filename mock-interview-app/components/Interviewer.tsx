@@ -76,7 +76,7 @@ export function InterviewerPanel({
         <div className="pointer-events-none absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-2.5 rounded-xl bg-black/70 py-2 pr-3.5 pl-3 text-white shadow-lg backdrop-blur-md">
           <span className={`size-2 shrink-0 rounded-full ${live ? "bg-[#4ade80] motion-safe:animate-pulse" : "bg-white/60"}`} aria-hidden="true" />
           <span className="min-w-0">
-            <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-white/85">Your interviewer</span>
+            <span className="block font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-white/85">Your interviewer</span>
             <span className="block truncate text-sm leading-tight font-semibold">
               {a.name} <span className="font-normal text-white/85">· {a.title}</span>
             </span>

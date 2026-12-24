@@ -80,6 +80,7 @@ import { cn } from "@/lib/utils";
 const MotionButton = motion.create(Button);
 import { Hero, SAMPLE_RESUME, SessionPreview } from "./Landing";
 import VoiceInterview from "./VoiceInterview";
+import { ThemeToggle } from "./ThemeToggle";
 import { DEFAULT_PER_SKILL, MAX_PER_SKILL, MAX_QUESTIONS, questionTotal, usesSkillPlan } from "@/lib/plan";
 import {
   canSpeak,
@@ -333,7 +334,7 @@ export default function InterviewApp() {
   return (
     <PrivacyContext.Provider value={{ shown: showPrivate, toggle: () => setShowPrivate((v) => !v) }}>
     <div className="flex min-h-dvh flex-col">
-      <header className="sticky top-0 z-40 border-b border-border/80 bg-bg/85 backdrop-blur-md supports-[backdrop-filter]:bg-bg/70 print:hidden">
+      <header className="sticky top-0 z-40 border-b border-glass-border bg-glass shadow-[var(--glass-highlight)] backdrop-blur-xl backdrop-saturate-150 print:hidden">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <span
@@ -348,6 +349,7 @@ export default function InterviewApp() {
             <AISettingsButton />
             <HistoryButton open={historyOpen} onClick={() => (historyOpen ? closeHistory() : (setViewing(null), setHistoryOpen(true)))} />
             <PrivacyToggle compact />
+            <ThemeToggle />
             {step !== "upload" && !historyOpen && !shared && (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -1110,7 +1112,7 @@ function ResumeSummary({ profile, className }: { profile: Profile; className?: s
   return (
     <section className={className} aria-label="Your profile">
       <div className="flex items-center justify-between gap-3">
-        <p className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <p className="inline-flex items-center gap-1.5 font-mono text-xs font-medium uppercase tracking-wide text-muted-foreground">
           <FileText className="size-3.5 text-brand" aria-hidden="true" />
           Resume analyzed
         </p>
@@ -1366,7 +1368,7 @@ function SetupStep(props: {
           <div className="min-h-0 flex-1 overflow-y-auto">
             <ResumeSummary profile={profile} className="border-b border-border p-5" />
             <div className="p-5">
-              <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Your interview</h2>
+              <h2 className="font-mono text-xs font-medium uppercase tracking-wide text-muted-foreground">Your interview</h2>
               <dl className="mt-3 space-y-2.5 text-sm">
                 {summary.map((r) => (
                   <div key={r.label} className="flex items-baseline justify-between gap-4">
@@ -2118,7 +2120,7 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
       {/* Summary: score, verdict, stats and actions. Sticky beside the details on large screens. */}
       <motion.aside className="space-y-4 lg:sticky lg:top-6 lg:col-span-5 xl:col-span-4 print:static" variants={fadeUp}>
         <section className="card text-center" aria-labelledby="report-title">
-          <h1 id="report-title" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <h1 id="report-title" className="font-mono text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Your interview report
           </h1>
           <div className="mt-4">
@@ -2131,7 +2133,7 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
           <dl className="mt-5 grid grid-cols-2 gap-2 text-left">
             {cats.map(({ c, rs }) => (
               <div key={c} className="rounded-control border border-border bg-surface-2/60 px-3 py-2.5">
-                <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{c}</dt>
+                <dt className="font-mono text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{c}</dt>
                 <dd className={`mt-0.5 text-lg font-semibold tabular-nums ${rs.length ? tileTone(avg(rs)) : "text-muted-foreground"}`}>
                   {rs.length ? (
                     <>
@@ -2145,7 +2147,7 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
               </div>
             ))}
             <div className="rounded-control border border-border bg-surface-2/60 px-3 py-2.5">
-              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Avg. time</dt>
+              <dt className="font-mono text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Avg. time</dt>
               <dd className="mt-0.5 text-lg font-semibold tabular-nums">
                 {avgSeconds}
                 <span className="text-sm font-normal text-muted-foreground">s</span>
