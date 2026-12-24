@@ -1,24 +1,28 @@
 import type { Metadata, Viewport } from "next";
-import { Bricolage_Grotesque, Geist, Geist_Mono } from "next/font/google";
-import { Toaster } from "sonner";
+import { Instrument_Sans, Space_Grotesk, Space_Mono } from "next/font/google";
 import Providers from "@/components/Providers";
+import { ThemedToaster } from "@/components/ThemeToggle";
+import { THEME_SCRIPT } from "@/lib/themeScript";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+/* Editorial design system type. */
+/** Body text. */
+const instrument = Instrument_Sans({
+  variable: "--font-instrument",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+/** Headings (font-display utility). */
+const spaceGrotesk = Space_Grotesk({
+  variable: "--font-space-grotesk",
   subsets: ["latin"],
 });
 
-/** Display face for headings (font-display utility). Variable font, so no weight list is needed. */
-const bricolage = Bricolage_Grotesque({
-  variable: "--font-bricolage",
+/** Labels, timers and code (font-mono utility). Not a variable font, so the weights are listed. */
+const spaceMono = Space_Mono({
+  variable: "--font-space-mono",
   subsets: ["latin"],
-  display: "swap",
+  weight: ["400", "700"],
 });
 
 export const metadata: Metadata = {
@@ -30,7 +34,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f7f6f1" },
+    { media: "(prefers-color-scheme: light)", color: "#f8fafd" },
     { media: "(prefers-color-scheme: dark)", color: "#0e1411" },
   ],
 };
@@ -39,8 +43,13 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${bricolage.variable} h-full antialiased`}
+      className={`${instrument.variable} ${spaceGrotesk.variable} ${spaceMono.variable} h-full antialiased`}
+      // The theme script sets data-theme before React loads.
+      suppressHydrationWarning
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="min-h-full flex flex-col">
         <a
           href="#main"
@@ -49,16 +58,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           Skip to content
         </a>
         <Providers>{children}</Providers>
-        {/* Toasts (AI key problems, failed requests, history saves). Bottom-right, so they never cover
-            the header buttons or the step indicator. */}
-        <Toaster
-          position="bottom-right"
-          mobileOffset={{ bottom: 88, left: 12, right: 12 }}
-          theme="system"
-          richColors
-          closeButton
-          visibleToasts={3}
-        />
+        {/* Toasts bottom-right (never over the header or step indicator), in the page's theme. */}
+        <ThemedToaster />
       </body>
     </html>
   );
