@@ -44,11 +44,13 @@ import {
   type ShareTarget,
 } from "@/lib/share";
 import { formatCode } from "@/lib/accessCode";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { animate, AnimatePresence, motion, useMotionValue, useTransform } from "framer-motion";
+import { DISTANCE, fade, fadeUp, fadeUpIndexed, pageTransition, press, slideIn, staggerContainer, staggerDelay, transition, useReduceMotion } from "@/lib/motion";
 import {
   ArrowRight,
   Check,
   ChevronDown,
+  Clock,
   CloudUpload,
   CodeXml,
   Eye,
@@ -71,6 +73,9 @@ import { CheckBox, RadioDot, choiceCard } from "@/components/ui/choice";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+
+/** shadcn Button with motion gestures (press feedback on primary actions). */
+const MotionButton = motion.create(Button);
 import { Hero, SAMPLE_RESUME, SessionPreview } from "./Landing";
 import { DEFAULT_PER_SKILL, MAX_PER_SKILL, MAX_QUESTIONS, questionTotal, usesSkillPlan } from "@/lib/plan";
 import {
@@ -225,6 +230,7 @@ export default function InterviewApp() {
     interviewer: "business-f",
     voiceURI: "",
     speechRate: 1,
+    interviewerPose: "stand",
   });
   const [questions, setQuestions] = useState<Question[]>([]);
   const [results, setResults] = useState<Result[]>([]);
@@ -355,7 +361,11 @@ export default function InterviewApp() {
         id="main"
         className={cn(
           "mx-auto w-full flex-1 px-4 py-6 transition-[max-width] duration-300 ease-out sm:px-6 sm:py-10",
-          view === "upload" || view === "setup" || (view === "session" && options.interviewer !== "off") ? "max-w-6xl" : "max-w-3xl",
+          view === "upload" || view === "setup" || (view === "session" && options.interviewer !== "off")
+            ? "max-w-6xl"
+            : view === "report" || view === "past" || view === "shared"
+              ? "max-w-5xl"
+              : "max-w-3xl",
         )}
       >
         {!shared && !historyOpen && <Stepper current={step} />}
@@ -367,13 +377,7 @@ export default function InterviewApp() {
         )}
 
         <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={viewKey}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4, transition: { duration: 0.15, ease: "easeIn" } }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-          >
+          <motion.div key={viewKey} {...pageTransition}>
         {shared ? (
           <SharedView key={shared.kind === "short" ? shared.id : shared.data.slice(0, 64)} target={shared} onLeave={leaveShared} />
         ) : historyOpen ? (
@@ -418,9 +422,9 @@ export default function InterviewApp() {
             results={results}
             actions={
               <>
-                <button className="btn-primary" onClick={() => setStep("setup")}>
+                <motion.button className="btn-primary" onClick={() => setStep("setup")} {...press}>
                   Practice again
-                </button>
+                </motion.button>
                 <ShareButton report={{ role: options.role, level: options.level, createdAt: finishedAt, results }} />
                 <button className="btn-secondary" onClick={() => window.print()}>
                   Save as PDF
@@ -458,24 +462,33 @@ function Stepper({ current }: { current: Step }) {
             <li key={s.id} className={cn("flex items-center gap-1.5 sm:gap-2", n < STEPS.length - 1 && "flex-1")} aria-current={active ? "step" : undefined}>
               <span
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-2 rounded-full border p-1 transition-colors duration-200 sm:pr-3.5",
+                  "relative inline-flex shrink-0 items-center gap-2 rounded-full border p-1 transition-colors duration-200 sm:pr-3.5",
                   active
-                    ? "border-brand/30 bg-brand-soft text-fg shadow-xs"
+                    ? "border-transparent text-fg"
                     : done
                       ? "border-border bg-surface text-fg"
                       : "border-border bg-transparent text-muted-foreground",
                 )}
               >
+                {/* One highlight that glides to the active step (a layout animation; instant with reduced motion). */}
+                {active && (
+                  <motion.span
+                    layoutId="stepper-active"
+                    className="absolute -inset-px rounded-full border border-brand/30 bg-brand-soft shadow-xs"
+                    transition={transition.layout}
+                    aria-hidden="true"
+                  />
+                )}
                 <span
                   className={cn(
-                    "grid size-7 place-items-center rounded-full font-mono text-[11px] font-semibold tabular-nums",
+                    "relative grid size-7 place-items-center rounded-full font-mono text-[11px] font-semibold tabular-nums transition-colors duration-200",
                     active ? "bg-brand text-on-brand" : done ? "bg-success text-on-brand" : "bg-surface-2 text-muted-foreground",
                   )}
                 >
                   {done ? <Check className="size-3.5" strokeWidth={3} aria-hidden="true" /> : String(n + 1).padStart(2, "0")}
                   {done && <span className="sr-only">Done: </span>}
                 </span>
-                <span className={cn("hidden text-sm sm:inline", active ? "font-semibold" : "font-medium")}>{s.label}</span>
+                <span className={cn("relative hidden text-sm sm:inline", active ? "font-semibold" : "font-medium")}>{s.label}</span>
               </span>
               {n < STEPS.length - 1 && (
                 <span className="relative h-0.5 flex-1 overflow-hidden rounded-full bg-border" aria-hidden="true">
@@ -530,7 +543,7 @@ function UploadStep({ busy, onSubmit }: { busy: boolean; onSubmit: (f: FormData)
       <div className="min-w-0 space-y-8 lg:col-span-7">
         <Hero />
 
-        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.16, ease: "easeOut" }}>
+        <motion.div initial={{ opacity: 0, y: DISTANCE.md }} animate={{ opacity: 1, y: 0 }} transition={{ ...transition.slow, delay: 0.16 }}>
           <Card className="gap-0 overflow-hidden py-0 shadow-[var(--card-shadow)]">
             <form
               onSubmit={(e) => {
@@ -555,14 +568,14 @@ function UploadStep({ busy, onSubmit }: { busy: boolean; onSubmit: (f: FormData)
                   }}
                   animate={{ scale: drag ? 1.015 : 1 }}
                   whileHover={file ? undefined : { scale: 1.005 }}
-                  transition={{ duration: 0.18, ease: "easeOut" }}
+                  transition={transition.fast}
                   className={cn(
                     "rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors duration-200 sm:px-8 sm:py-10",
                     drag ? "border-brand bg-brand-soft" : "border-input/45 bg-surface-2/50 hover:border-brand/55 hover:bg-brand-soft/40",
                   )}
                 >
                   {file ? (
-                    <div className="flex flex-wrap items-center justify-center gap-2">
+                    <motion.div className="flex flex-wrap items-center justify-center gap-2" variants={fade} initial="hidden" animate="show">
                       <span className="inline-flex min-h-11 max-w-full items-center gap-2.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium shadow-xs">
                         <FileText className="size-4 shrink-0 text-brand" aria-hidden="true" />
                         <span className="min-w-0 truncate">
@@ -580,12 +593,17 @@ function UploadStep({ busy, onSubmit }: { busy: boolean; onSubmit: (f: FormData)
                         <X className="size-4" aria-hidden="true" />
                         Remove
                       </button>
-                    </div>
+                    </motion.div>
                   ) : (
                     <>
-                      <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-brand-soft text-brand ring-1 ring-brand/10" aria-hidden="true">
+                      <motion.span
+                        className="mx-auto grid size-14 place-items-center rounded-2xl bg-brand-soft text-brand ring-1 ring-brand/10"
+                        animate={{ y: drag ? -3 : 0 }}
+                        transition={transition.fast}
+                        aria-hidden="true"
+                      >
                         <CloudUpload className="size-6" />
-                      </span>
+                      </motion.span>
                       <p className="mt-4 font-display text-lg font-semibold tracking-tight">Drag and drop your resume here</p>
                       <p className="mt-1 text-sm text-muted-foreground">PDF, DOCX or TXT, up to 5 MB</p>
                     </>
@@ -668,7 +686,13 @@ function UploadStep({ busy, onSubmit }: { busy: boolean; onSubmit: (f: FormData)
                     "Upload or paste your resume to continue"
                   )}
                 </p>
-                <Button type="submit" size="lg" className="h-11 w-full rounded-control px-5 font-semibold shadow-xs sm:w-auto" disabled={busy || !ready}>
+                <MotionButton
+                  type="submit"
+                  size="lg"
+                  className="h-11 w-full rounded-control px-5 font-semibold shadow-xs sm:w-auto"
+                  disabled={busy || !ready}
+                  {...press}
+                >
                   {busy ? (
                     <>
                       <Spinner /> Reading your resume…
@@ -679,7 +703,7 @@ function UploadStep({ busy, onSubmit }: { busy: boolean; onSubmit: (f: FormData)
                       <ArrowRight aria-hidden="true" />
                     </>
                   )}
-                </Button>
+                </MotionButton>
               </div>
             </form>
           </Card>
@@ -695,10 +719,36 @@ function UploadStep({ busy, onSubmit }: { busy: boolean; onSubmit: (f: FormData)
   );
 }
 
+/**
+ * A short value that cross-fades when it changes (counts, labels in the summary).
+ * The animated copy is aria-hidden; screen readers get one plain copy, so live regions never read it twice.
+ */
+function Swap({ value, className }: { value: ReactNode; className?: string }) {
+  const key = typeof value === "string" || typeof value === "number" ? String(value) : undefined;
+  return (
+    <span className={cn("relative inline-block", className)}>
+      <span className="sr-only">{value}</span>
+      <AnimatePresence initial={false} mode="popLayout">
+        <motion.span
+          key={key}
+          aria-hidden="true"
+          className="block truncate"
+          initial={{ opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -4, transition: transition.exit }}
+          transition={transition.fast}
+        >
+          {value}
+        </motion.span>
+      </AnimatePresence>
+    </span>
+  );
+}
+
 /* ---------- Setup ---------- */
 /** Shows or hides a block with a short height + fade (instant when the user prefers reduced motion). */
 function Reveal({ show, children }: { show: boolean; children: ReactNode }) {
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   return (
     <AnimatePresence initial={false}>
       {show && (
@@ -707,7 +757,7 @@ function Reveal({ show, children }: { show: boolean; children: ReactNode }) {
           initial={{ height: 0, opacity: 0, overflow: "hidden" }}
           animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } }}
           exit={{ height: 0, opacity: 0, overflow: "hidden" }}
-          transition={{ duration: reduce ? 0 : 0.22, ease: "easeOut" }}
+          transition={reduce ? { duration: 0 } : transition.base}
         >
           {children}
         </motion.div>
@@ -824,8 +874,10 @@ function FocusPicker({ skills, value, onChange }: { skills: string[]; value: str
       <p className="hint mt-0! mb-2.5">
         {value.length ? `Focused on ${value.length} skill${value.length > 1 ? "s" : ""}.` : "All resume skills. Tap to focus on specific languages or tools."}
       </p>
-      <div className="flex flex-wrap gap-2">
-        <button
+      <div className="relative flex flex-wrap gap-2">
+        <motion.button
+          layout="position"
+          transition={transition.layout}
           type="button"
           aria-pressed={value.length === 0}
           onClick={() => onChange([])}
@@ -836,21 +888,23 @@ function FocusPicker({ skills, value, onChange }: { skills: string[]; value: str
         >
           {value.length === 0 && <Check className="size-3.5" strokeWidth={3} aria-hidden="true" />}
           All skills
-        </button>
-        <AnimatePresence initial={false}>
+        </motion.button>
+        {/* popLayout: a removed chip leaves the flow at once, so the others glide into place while it fades. */}
+        <AnimatePresence initial={false} mode="popLayout">
           {visible.map((s) => {
             const on = value.includes(s);
             return (
               <motion.button
                 key={s}
+                layout="position"
                 type="button"
                 aria-pressed={on}
                 onClick={() => toggle(s)}
                 className={chip(on)}
-                initial={{ opacity: 0, scale: 0.9 }}
+                initial={{ opacity: 0, scale: 0.92 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.12 } }}
-                transition={{ duration: 0.18, ease: "easeOut" }}
+                exit={{ opacity: 0, scale: 0.92, transition: transition.exit }}
+                transition={transition.fast}
               >
                 {on && <Check className="size-3.5" strokeWidth={3} aria-hidden="true" />}
                 {s}
@@ -859,13 +913,15 @@ function FocusPicker({ skills, value, onChange }: { skills: string[]; value: str
           })}
         </AnimatePresence>
         {(showAll ? all.length > 14 : hidden > 0) && (
-          <button
+          <motion.button
+            layout="position"
+            transition={transition.layout}
             type="button"
             onClick={() => setShowAll(!showAll)}
             className="inline-flex min-h-11 items-center rounded-full border border-dashed border-input/60 px-3.5 text-sm font-medium text-brand transition-colors hover:bg-brand-soft pointer-fine:min-h-9"
           >
             {showAll ? "Show less" : `+${hidden} more`}
-          </button>
+          </motion.button>
         )}
       </div>
       <div className="mt-3 flex gap-2">
@@ -920,28 +976,39 @@ function SkillCounts({ options, setOptions }: { options: SetupOptions; setOption
   const setCount = (skill: string | null, n: number) =>
     setOptions(skill === null ? { ...options, behavioralCount: n } : { ...options, skillCounts: { ...options.skillCounts, [skill]: n } });
   const rows: (string | null)[] = [...options.focusSkills, ...(options.kinds.includes("behavioral") ? [null] : [])];
+  const reduce = useReduceMotion();
   const stepBtn =
     "grid size-11 shrink-0 place-items-center text-fg transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent pointer-fine:size-9";
   return (
     <fieldset>
       <legend className="label">Questions per skill</legend>
       <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+        <AnimatePresence initial={false}>
         {rows.map((skill) => {
           const n = countOf(skill);
           const name = skill ?? "Behavioral";
           return (
-            <li key={name} className="flex items-center gap-3 py-1.5 pr-1.5 pl-3.5">
+            // Rows open and close as skills are added or removed (height is instant with reduced motion).
+            <motion.li
+              key={name}
+              className="overflow-hidden"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0, transition: reduce ? { duration: 0 } : transition.exit }}
+              transition={reduce ? { duration: 0 } : transition.base}
+            >
+            <div className="flex items-center gap-3 py-1.5 pr-1.5 pl-3.5">
               <span className={`min-w-0 flex-1 truncate text-sm ${n ? "font-medium" : "text-muted-foreground line-through"}`}>{name}</span>
               <span className="inline-flex items-center overflow-hidden rounded-control border border-border bg-surface">
                 <button type="button" className={stepBtn} aria-label={`Fewer ${name} questions`} disabled={n <= 0} onClick={() => setCount(skill, n - 1)}>
                   <Minus className="size-4" aria-hidden="true" />
                 </button>
                 <output
-                  className="grid h-11 w-9 place-items-center border-x border-border text-sm font-semibold tabular-nums pointer-fine:h-9"
+                  className="grid h-11 w-9 place-items-center overflow-hidden border-x border-border text-sm font-semibold tabular-nums pointer-fine:h-9"
                   aria-live="polite"
                   aria-label={`${name} questions`}
                 >
-                  {n}
+                  <Swap value={n} />
                 </output>
                 <button
                   type="button"
@@ -953,12 +1020,14 @@ function SkillCounts({ options, setOptions }: { options: SetupOptions; setOption
                   <Plus className="size-4" aria-hidden="true" />
                 </button>
               </span>
-            </li>
+            </div>
+            </motion.li>
           );
         })}
+        </AnimatePresence>
       </ul>
       <p className="hint">
-        Total: <b className="text-fg">{total}</b> question{total === 1 ? "" : "s"} (up to {MAX_PER_SKILL} per skill, {MAX_QUESTIONS} in all). Set a skill to 0 to skip it.
+        Total: <Swap value={total} className="font-bold text-fg tabular-nums" /> question{total === 1 ? "" : "s"} (up to {MAX_PER_SKILL} per skill, {MAX_QUESTIONS} in all). Set a skill to 0 to skip it.
       </p>
     </fieldset>
   );
@@ -967,13 +1036,8 @@ function SkillCounts({ options, setOptions }: { options: SetupOptions; setOption
 /** One titled, numbered group of setup controls. */
 function SetupSection({ n, id, title, description, children }: { n: number; id: string; title: string; description: string; children: ReactNode }) {
   return (
-    <motion.section
-      aria-labelledby={`${id}-title`}
-      className="card space-y-5"
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
-    >
+    // Staggered in by SetupStep's column; a section that appears later (Skills focus) fades up on its own.
+    <motion.section aria-labelledby={`${id}-title`} className="card space-y-5" variants={fadeUp}>
       <header className="flex items-start gap-3">
         <span
           className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-soft font-mono text-xs font-semibold text-brand tabular-nums"
@@ -1095,7 +1159,7 @@ function SetupStep(props: {
         onStart();
       }}
     >
-      <div className="min-w-0 space-y-4 lg:col-span-7 xl:col-span-8">
+      <motion.div className="min-w-0 space-y-4 lg:col-span-7 xl:col-span-8" variants={staggerContainer(0.05)} initial="hidden" animate="show">
         <div className="pb-1">
           <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.02em] sm:text-4xl">Set up your interview</h1>
         </div>
@@ -1228,6 +1292,7 @@ function SetupStep(props: {
             value={options.interviewer}
             voiceURI={options.voiceURI}
             rate={options.speechRate}
+            pose={options.interviewerPose}
             onChange={(v) => setOptions({ ...options, ...v })}
             hideLegend
           />
@@ -1241,11 +1306,11 @@ function SetupStep(props: {
               {total > 0 && <span className="text-xs">~{minutes} min</span>}
             </p>
           )}
-          <Button type="submit" size="lg" className="ml-auto h-11 rounded-control px-5 font-semibold shadow-xs" disabled={disabled}>
+          <MotionButton type="submit" size="lg" className="ml-auto h-11 rounded-control px-5 font-semibold shadow-xs" disabled={disabled} {...press}>
             {startLabel}
-          </Button>
+          </MotionButton>
         </div>
-      </div>
+      </motion.div>
 
       {/* Desktop: resume, live summary and the start button, kept in view while the form scrolls. */}
       <aside className="hidden lg:col-span-5 lg:block xl:col-span-4" aria-label="Interview summary">
@@ -1258,16 +1323,19 @@ function SetupStep(props: {
                 {summary.map((r) => (
                   <div key={r.label} className="flex items-baseline justify-between gap-4">
                     <dt className="shrink-0 text-muted-foreground">{r.label}</dt>
-                    <dd className="min-w-0 truncate text-right font-medium tabular-nums">{r.value}</dd>
+                    <dd className="min-w-0 truncate text-right font-medium tabular-nums">
+                      {/* The role follows typing, so it updates in place; the other values cross-fade. */}
+                      {r.label === "Role" ? r.value : <Swap value={r.value} className="max-w-full align-bottom" />}
+                    </dd>
                   </div>
                 ))}
               </dl>
             </div>
           </div>
           <div className="space-y-2 border-t border-border bg-surface-2/50 p-5">
-            <Button type="submit" size="lg" className="h-11 w-full rounded-control font-semibold shadow-xs" disabled={disabled}>
+            <MotionButton type="submit" size="lg" className="h-11 w-full rounded-control font-semibold shadow-xs" disabled={disabled} {...press}>
               {startLabel}
-            </Button>
+            </MotionButton>
             {options.kinds.length > 0 && (
               <p className="text-center text-sm text-muted-foreground" aria-live="polite">
                 {itemsText}
@@ -1506,6 +1574,7 @@ function SessionStep({
   const words = answer.trim() ? answer.trim().split(/\s+/).length : 0;
   const prompt = parsePrompt(q.prompt);
   const doneCount = i + (evaluation ? 1 : 0);
+  const reduce = useReduceMotion();
 
   return (
     <div className="space-y-4">
@@ -1526,7 +1595,12 @@ function SessionStep({
           aria-valuenow={doneCount}
           aria-label="Interview progress"
         >
-          <div className="h-full rounded-full bg-brand transition-all" style={{ width: `${(doneCount / questions.length) * 100}%` }} />
+          <motion.div
+            className="h-full rounded-full bg-brand"
+            initial={false}
+            animate={{ width: `${(doneCount / questions.length) * 100}%` }}
+            transition={reduce ? { duration: 0 } : transition.slow}
+          />
         </div>
       </div>
 
@@ -1535,6 +1609,7 @@ function SessionStep({
         <div className={cn(!isCoding && "lg:sticky lg:top-[136px]")}>
         <InterviewerPanel
           avatarId={options.interviewer}
+          pose={options.interviewerPose}
           onEntered={handleEntered}
           compact={isCoding}
           speaking={speaking}
@@ -1562,6 +1637,8 @@ function SessionStep({
       )}
 
       <section className="card min-w-0 space-y-5" aria-labelledby="q-title">
+        {/* Enter-only (no exit wait), so the next question is answerable at once. There is no "previous", so it always moves forward. */}
+        <motion.div key={i} className="space-y-5" {...slideIn(1)}>
         <div className="flex flex-wrap gap-2 text-xs">
           <span className="badge capitalize bg-brand/10! text-brand!">{q.category}</span>
           <span className="badge">{q.topic}</span>
@@ -1589,16 +1666,28 @@ function SessionStep({
             <code>{q.code}</code>
           </pre>
         )}
+        </motion.div>
 
         {q.type === "mcq" ? (
-          <div role="group" aria-label="Answer options" className="space-y-2.5">
+          <motion.div
+            key={`options-${i}`}
+            role="group"
+            aria-label="Answer options"
+            className="space-y-2.5"
+            variants={staggerContainer(0.04, 0.05)}
+            initial="hidden"
+            animate="show"
+          >
             {q.options?.map((o, idx) => {
               const picked = evaluation && results[results.length - 1]?.answer === String(idx);
               const correct = evaluation && idx === q.answerIndex;
+              const locked = busy || !!evaluation;
               return (
-                <button
+                <motion.button
                   key={idx}
-                  disabled={busy || !!evaluation}
+                  variants={fadeUp}
+                  whileTap={locked ? undefined : { scale: 0.99 }}
+                  disabled={locked}
                   onClick={() => submit(String(idx))}
                   className={`flex min-h-12 w-full items-start gap-3 rounded-control border px-4 py-3 text-left text-base transition-colors disabled:cursor-default sm:text-sm ${
                     correct
@@ -1617,13 +1706,21 @@ function SessionStep({
                     {String.fromCharCode(65 + idx)}
                   </span>
                   <span className="flex-1">{o}</span>
-                  {correct && <span className="text-sm font-semibold text-success">Correct</span>}
-                  {picked && !correct && <span className="text-sm font-semibold text-danger">Your answer</span>}
-                </button>
+                  {correct && (
+                    <motion.span className="text-sm font-semibold text-success" initial={{ opacity: 0, x: -4 }} animate={{ opacity: 1, x: 0 }} transition={transition.fast}>
+                      Correct
+                    </motion.span>
+                  )}
+                  {picked && !correct && (
+                    <motion.span className="text-sm font-semibold text-danger" initial={{ opacity: 0, x: -4 }} animate={{ opacity: 1, x: 0 }} transition={transition.fast}>
+                      Your answer
+                    </motion.span>
+                  )}
+                </motion.button>
               );
             })}
             {!evaluation && <p className="hint hidden sm:block">Tip: press A, B, C or D to answer.</p>}
-          </div>
+          </motion.div>
         ) : isCoding ? (
           <div className="space-y-3">
             <CodeEditor
@@ -1711,7 +1808,13 @@ function SessionStep({
           </div>
         )}
 
-        <div aria-live="polite">{evaluation && <FeedbackBlock ev={evaluation} code={isCoding} />}</div>
+        <div aria-live="polite">
+          {evaluation && (
+            <motion.div key={i} variants={fadeUp} initial="hidden" animate="show">
+              <FeedbackBlock ev={evaluation} code={isCoding} />
+            </motion.div>
+          )}
+        </div>
 
         {/* Action bar: sticks to the bottom on phones so the button is always reachable. */}
         <div className="sticky bottom-0 -mx-5 -mb-5 flex flex-col-reverse gap-2 border-t border-border bg-surface/95 p-4 backdrop-blur sm:static sm:m-0 sm:flex-row sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
@@ -1731,7 +1834,13 @@ function SessionStep({
                   )}
                 </button>
               )}
-              <button className="btn-primary" disabled={busy || running} onClick={() => submit(answerRef.current)}>
+              <motion.button
+                className="btn-primary"
+                disabled={busy || running}
+                onClick={() => submit(answerRef.current)}
+                whileTap={busy || running ? undefined : press.whileTap}
+                transition={press.transition}
+              >
                 {busy ? (
                   <>
                     <Spinner /> Reviewing…
@@ -1739,7 +1848,7 @@ function SessionStep({
                 ) : (
                   "Submit solution"
                 )}
-              </button>
+              </motion.button>
             </>
           )}
           {!evaluation && q.type === "open" && (
@@ -1747,7 +1856,13 @@ function SessionStep({
               <button className="btn-secondary" disabled={busy} onClick={() => submit("")}>
                 Skip
               </button>
-              <button className="btn-primary" disabled={busy || !answer.trim()} onClick={() => submit(answer)}>
+              <motion.button
+                className="btn-primary"
+                disabled={busy || !answer.trim()}
+                onClick={() => submit(answer)}
+                whileTap={busy || !answer.trim() ? undefined : press.whileTap}
+                transition={press.transition}
+              >
                 {busy ? (
                   <>
                     <Spinner /> Scoring…
@@ -1755,7 +1870,7 @@ function SessionStep({
                 ) : (
                   "Submit answer"
                 )}
-              </button>
+              </motion.button>
             </>
           )}
           {!evaluation && q.type === "mcq" && busy && (
@@ -1764,9 +1879,9 @@ function SessionStep({
             </p>
           )}
           {evaluation && (
-            <button className="btn-primary w-full sm:w-auto" onClick={next} autoFocus>
+            <motion.button className="btn-primary w-full sm:w-auto" onClick={next} autoFocus {...press}>
               {isLast ? "Finish and see report" : "Next question"}
-            </button>
+            </motion.button>
           )}
         </div>
       </section>
@@ -1879,15 +1994,27 @@ function List({ title, items, tone }: { title: string; items: string[]; tone: st
 }
 
 /* ---------- Report ---------- */
+/** Score reveal: the ring fills and the number counts up together; both jump straight to the score with reduced motion. */
 function ScoreRing({ pct }: { pct: number }) {
   const r = 52;
   const c = 2 * Math.PI * r;
   const tone = pct >= 75 ? "var(--success)" : pct >= 50 ? "var(--warning)" : "var(--danger)";
+  const reduce = useReduceMotion();
+  const count = useMotionValue(reduce ? pct : 0);
+  const shown = useTransform(count, (v) => Math.round(v));
+  useEffect(() => {
+    if (reduce) {
+      count.set(pct);
+      return;
+    }
+    const run = animate(count, pct, transition.reveal);
+    return () => run.stop();
+  }, [count, pct, reduce]);
   return (
     <div className="relative mx-auto size-36" role="img" aria-label={`Overall score ${pct} percent`}>
       <svg viewBox="0 0 120 120" className="size-full -rotate-90">
         <circle cx="60" cy="60" r={r} fill="none" stroke="var(--surface-2)" strokeWidth="10" />
-        <circle
+        <motion.circle
           cx="60"
           cy="60"
           r={r}
@@ -1896,10 +2023,16 @@ function ScoreRing({ pct }: { pct: number }) {
           strokeWidth="10"
           strokeLinecap="round"
           strokeDasharray={c}
-          strokeDashoffset={c * (1 - pct / 100)}
+          initial={reduce ? false : { strokeDashoffset: c }}
+          animate={{ strokeDashoffset: c * (1 - pct / 100) }}
+          transition={reduce ? { duration: 0 } : transition.reveal}
         />
       </svg>
-      <span className="absolute inset-0 grid place-items-center text-3xl font-bold">{pct}%</span>
+      <span className="absolute inset-0 grid place-items-center text-3xl font-bold tabular-nums" aria-hidden="true">
+        <span>
+          <motion.span>{shown}</motion.span>%
+        </span>
+      </span>
     </div>
   );
 }
@@ -1923,109 +2056,177 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
   const bySkill = [...groups]
     .map(([skill, rs]) => ({ skill, rs, score: avg(rs) }))
     .sort((a, b) => a.score - b.score);
+  const reduce = useReduceMotion();
+
+  const tileTone = (score: number) => (score >= 3.75 ? "text-success" : score >= 2.5 ? "text-warning" : "text-danger");
+  /** Opens a question in the review list (from "Focus on these next"); the link itself scrolls to it. */
+  const openReview = (id: string) => {
+    const d = document.getElementById(`review-${id}`);
+    if (d instanceof HTMLDetailsElement) d.open = true;
+  };
 
   return (
-    <div className="space-y-5">
-      <section className="card text-center" aria-labelledby="report-title">
-        <h1 id="report-title" className="sr-only">
-          Your interview report
-        </h1>
-        <ScoreRing pct={pct} />
-        <p className={`mt-3 text-xl font-bold ${verdictTone}`}>{verdict}</p>
-        <div className={`mt-5 grid grid-cols-2 gap-3 text-sm ${cats.length === 3 ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
-          {cats.map(({ c, rs }) => (
-            <div key={c} className="rounded-control bg-surface-2 p-3">
-              <p className="text-xs text-muted-foreground">{c}</p>
-              <p className="text-lg font-semibold">{rs.length ? `${avg(rs).toFixed(1)}/5` : "-"}</p>
-            </div>
-          ))}
-          <div className="rounded-control bg-surface-2 p-3">
-            <p className="text-xs text-muted-foreground">Avg. time</p>
-            <p className="text-lg font-semibold">{avgSeconds}s</p>
+    <motion.div className="grid items-start gap-5 lg:grid-cols-12 lg:gap-6" variants={staggerContainer(0.06)} initial="hidden" animate="show">
+      {/* Summary: score, verdict, stats and actions. Sticky beside the details on large screens. */}
+      <motion.aside className="space-y-4 lg:sticky lg:top-6 lg:col-span-5 xl:col-span-4 print:static" variants={fadeUp}>
+        <section className="card text-center" aria-labelledby="report-title">
+          <h1 id="report-title" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            Your interview report
+          </h1>
+          <div className="mt-4">
+            <ScoreRing pct={pct} />
           </div>
-        </div>
-        {timedOutCount > 0 && (
-          <p className="mt-3 text-sm text-warning">
-            You ran out of time on {timedOutCount} question{timedOutCount > 1 ? "s" : ""}. Try a tighter structure: point, example, result.
+          <p className={`mt-3 text-xl font-bold tracking-tight ${verdictTone}`}>{verdict}</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {results.length} question{results.length === 1 ? "" : "s"} answered
           </p>
-        )}
-      </section>
-
-      {bySkill.length > 0 && (
-        <section className="card" aria-labelledby="skills-title">
-          <h2 id="skills-title" className="mb-3 text-lg font-semibold">
-            Score by skill
-          </h2>
-          <ul className="space-y-3">
-            {bySkill.map(({ skill, rs, score }) => (
-              <li key={skill}>
-                <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">
-                  <span className="min-w-0 truncate font-medium">{skill}</span>
-                  <span className="shrink-0 text-muted-foreground">
-                    <b className="text-fg">{score.toFixed(1)}/5</b> · {rs.length} question{rs.length > 1 ? "s" : ""}
-                  </span>
-                </div>
-                <div className="h-2 overflow-hidden rounded-full bg-surface-2" role="img" aria-label={`${skill}: ${Math.round((score / 5) * 100)}%`}>
-                  <div
-                    className={`h-full rounded-full ${score >= 3.75 ? "bg-success" : score >= 2.5 ? "bg-warning" : "bg-danger"}`}
-                    style={{ width: `${Math.max(4, (score / 5) * 100)}%` }}
-                  />
-                </div>
-              </li>
+          <dl className="mt-5 grid grid-cols-2 gap-2 text-left">
+            {cats.map(({ c, rs }) => (
+              <div key={c} className="rounded-control border border-border bg-surface-2/60 px-3 py-2.5">
+                <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{c}</dt>
+                <dd className={`mt-0.5 text-lg font-semibold tabular-nums ${rs.length ? tileTone(avg(rs)) : "text-muted-foreground"}`}>
+                  {rs.length ? (
+                    <>
+                      {avg(rs).toFixed(1)}
+                      <span className="text-sm font-normal text-muted-foreground">/5</span>
+                    </>
+                  ) : (
+                    <span className="text-sm font-normal">Not asked</span>
+                  )}
+                </dd>
+              </div>
             ))}
-          </ul>
-        </section>
-      )}
-
-      {weak.length > 0 && (
-        <section className="card" aria-labelledby="focus-title">
-          <h2 id="focus-title" className="mb-2 text-lg font-semibold">
-            Focus on these next
-          </h2>
-          <ul className="list-disc space-y-1 pl-5 text-sm">
-            {weak.map((r) => (
-              <li key={r.question.id}>
-                <b>{r.question.topic}:</b> <span className="text-muted-foreground">{r.evaluation.improvements.find(Boolean) ?? r.question.prompt}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section aria-labelledby="review-title" className="space-y-3">
-        <h2 id="review-title" className="text-lg font-semibold">
-          Question review
-        </h2>
-        {results.map((r, n) => (
-          <details key={r.question.id} className="card p-0! print:open">
-            <summary className="flex min-h-12 cursor-pointer items-start gap-3 p-4 text-sm font-medium sm:p-5">
-              <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${scoreTone(r.evaluation.score)}`}>{r.evaluation.score}/5</span>
-              <span className="flex-1">
-                {n + 1}. <Inline text={parsePrompt(r.question.prompt).title} />
-                <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
-                  {r.secondsUsed}s{r.timedOut ? " · timed out" : ""}
-                </span>
-              </span>
-            </summary>
-            <div className="space-y-3 border-t border-border p-4 sm:p-5">
-              {r.question.type === "coding" && (
-                <pre className="overflow-x-auto rounded-control bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-100">
-                  <code>{r.answer || "(skipped)"}</code>
-                </pre>
-              )}
-              {r.question.type === "open" && (
-                <p className="whitespace-pre-wrap text-sm text-muted-foreground">
-                  <b className="text-fg">Your answer:</b> {r.answer || "(skipped)"}
-                </p>
-              )}
-              <FeedbackBlock ev={r.evaluation} code={r.question.type === "coding"} />
+            <div className="rounded-control border border-border bg-surface-2/60 px-3 py-2.5">
+              <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Avg. time</dt>
+              <dd className="mt-0.5 text-lg font-semibold tabular-nums">
+                {avgSeconds}
+                <span className="text-sm font-normal text-muted-foreground">s</span>
+              </dd>
             </div>
-          </details>
-        ))}
-      </section>
+          </dl>
+          {timedOutCount > 0 && (
+            <p className="mt-4 flex items-start gap-2 rounded-control border border-warning/30 bg-warning/10 p-3 text-left text-sm text-warning">
+              <Clock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>
+                You ran out of time on {timedOutCount} question{timedOutCount > 1 ? "s" : ""}. Try a tighter structure: point, example, result.
+              </span>
+            </p>
+          )}
+        </section>
+        <div className="flex flex-col gap-2 print:hidden [&>*]:w-full">{actions}</div>
+      </motion.aside>
 
-      <div className="flex flex-col gap-2 sm:flex-row print:hidden">{actions}</div>
-    </div>
+      <div className="min-w-0 space-y-5 lg:col-span-7 xl:col-span-8">
+        {bySkill.length > 0 && (
+          <motion.section className="card" aria-labelledby="skills-title" variants={fadeUp}>
+            <h2 id="skills-title" className="mb-4 text-lg font-semibold">
+              Score by skill
+            </h2>
+            <ul className="space-y-4">
+              {bySkill.map(({ skill, rs, score }, k) => (
+                <li key={skill}>
+                  <div className="mb-1.5 flex items-baseline justify-between gap-3 text-sm">
+                    <span className="min-w-0 truncate font-medium">{skill}</span>
+                    <span className="shrink-0 text-muted-foreground">
+                      <b className={`tabular-nums ${tileTone(score)}`}>{score.toFixed(1)}/5</b> · {rs.length} question{rs.length > 1 ? "s" : ""}
+                    </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-surface-2" role="img" aria-label={`${skill}: ${Math.round((score / 5) * 100)}%`}>
+                    <motion.div
+                      className={`h-full rounded-full ${score >= 3.75 ? "bg-success" : score >= 2.5 ? "bg-warning" : "bg-danger"}`}
+                      initial={reduce ? false : { width: 0 }}
+                      animate={{ width: `${Math.max(4, (score / 5) * 100)}%` }}
+                      transition={reduce ? { duration: 0 } : { ...transition.slow, delay: 0.15 + staggerDelay(k) }}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </motion.section>
+        )}
+
+        {weak.length > 0 && (
+          <motion.section className="card" aria-labelledby="focus-title" variants={fadeUp}>
+            <h2 id="focus-title" className="text-lg font-semibold">
+              Focus on these next
+            </h2>
+            <p className="mt-0.5 text-sm text-muted-foreground">Your lowest-scoring answers. Select one to see the full feedback.</p>
+            <ul className="mt-3 space-y-2">
+              {weak.map((r) => {
+                const n = results.indexOf(r);
+                return (
+                  <li key={r.question.id}>
+                    <a
+                      href={`#review-${r.question.id}`}
+                      onClick={() => openReview(r.question.id)}
+                      className="group flex items-start gap-3 rounded-control border border-border p-3 transition-colors hover:border-brand/40 hover:bg-surface-2/60"
+                    >
+                      <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${scoreTone(r.evaluation.score)}`}>
+                        {r.evaluation.score}/5
+                      </span>
+                      <span className="min-w-0 flex-1 text-sm">
+                        <span className="line-clamp-2 font-medium">
+                          {n + 1}. <Inline text={parsePrompt(r.question.prompt).title} />
+                        </span>
+                        {r.evaluation.improvements.find(Boolean) && (
+                          <span className="mt-1 line-clamp-2 block text-muted-foreground">{r.evaluation.improvements.find(Boolean)}</span>
+                        )}
+                      </span>
+                      <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-xs text-muted-foreground">{r.question.skill ?? r.question.topic}</span>
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </motion.section>
+        )}
+
+        <motion.section aria-labelledby="review-title" className="space-y-3" variants={fadeUp}>
+          <h2 id="review-title" className="text-lg font-semibold">
+            Question review
+          </h2>
+          {results.map((r, n) => (
+            <motion.details
+              key={r.question.id}
+              id={`review-${r.question.id}`}
+              className="group card scroll-mt-6 p-0! transition-colors open:border-brand/30 print:open"
+              variants={fadeUpIndexed}
+              custom={n}
+            >
+              <summary className="flex min-h-12 cursor-pointer list-none items-start gap-3 rounded-card p-4 text-sm transition-colors hover:bg-surface-2/40 sm:p-5 [&::-webkit-details-marker]:hidden">
+                <span className={`w-11 shrink-0 rounded-full py-0.5 text-center text-xs font-bold tabular-nums ${scoreTone(r.evaluation.score)}`}>
+                  {r.evaluation.score}/5
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium leading-snug">
+                    {n + 1}. <Inline text={parsePrompt(r.question.prompt).title} />
+                  </span>
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className="rounded-full bg-surface-2 px-2 py-0.5">{r.question.skill ?? r.question.topic}</span>
+                    <span className="tabular-nums">{r.secondsUsed}s</span>
+                    {r.timedOut && <span className="rounded-full bg-warning/10 px-2 py-0.5 text-warning">Timed out</span>}
+                  </span>
+                </span>
+                <ChevronDown className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform duration-200 group-open:rotate-180 print:hidden" aria-hidden="true" />
+              </summary>
+              <div className="space-y-3 border-t border-border p-4 sm:p-5">
+                {r.question.type === "coding" && (
+                  <pre className="overflow-x-auto rounded-control bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-100">
+                    <code>{r.answer || "(skipped)"}</code>
+                  </pre>
+                )}
+                {r.question.type === "open" && (
+                  <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+                    <b className="text-fg">Your answer:</b> {r.answer || "(skipped)"}
+                  </p>
+                )}
+                <FeedbackBlock ev={r.evaluation} code={r.question.type === "coding"} />
+              </div>
+            </motion.details>
+          ))}
+        </motion.section>
+      </div>
+    </motion.div>
   );
 }
 
@@ -2188,10 +2389,13 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
                   <span className="sr-only">
                     {dateFmt(e.createdAt)}: {e.pct}%
                   </span>
-                  <span
+                  <motion.span
                     aria-hidden="true"
-                    className={`block w-full rounded-t ${e.pct >= 75 ? "bg-success" : e.pct >= 50 ? "bg-warning" : "bg-danger"}`}
+                    className={`block w-full origin-bottom rounded-t ${e.pct >= 75 ? "bg-success" : e.pct >= 50 ? "bg-warning" : "bg-danger"}`}
                     style={{ height: `${Math.max(4, e.pct)}%` }}
+                    initial={{ scaleY: 0 }}
+                    animate={{ scaleY: 1 }}
+                    transition={transition.slow}
                   />
                 </li>
               ))}
@@ -2220,8 +2424,10 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
             </button>
           )}
         </div>
-        <ul className="space-y-2">
-          {list.map((e) => {
+        {/* Rows stagger in; deleted rows fade out while the rest glide up (popLayout + layout). */}
+        <ul className="relative space-y-2">
+          <AnimatePresence mode="popLayout">
+          {list.map((e, k) => {
             const on = picked.has(e.id);
             const meta = (
               <span className="min-w-0 flex-1">
@@ -2234,7 +2440,16 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
             );
             const pill = <span className={`shrink-0 rounded-full px-2.5 py-1 text-sm font-bold ${pctTone(e.pct)}`}>{e.pct}%</span>;
             return (
-              <li key={e.id} className={`card flex items-center gap-2 p-0! ${selecting && on ? "border-brand! bg-brand/5!" : ""}`}>
+              <motion.li
+                key={e.id}
+                layout="position"
+                variants={fadeUpIndexed}
+                custom={k}
+                initial="hidden"
+                animate="show"
+                exit="exit"
+                className={`card flex items-center gap-2 p-0! ${selecting && on ? "border-brand! bg-brand/5!" : ""}`}
+              >
                 {selecting ? (
                   // The whole row is the checkbox label, so it is easy to tap on a phone.
                   <label className="flex min-h-14 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-card p-3 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[var(--ring)] sm:p-4">
@@ -2267,9 +2482,10 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
                     </button>
                   </>
                 )}
-              </li>
+              </motion.li>
             );
           })}
+          </AnimatePresence>
         </ul>
 
         {selecting ? (
@@ -2616,9 +2832,10 @@ function SharedLinks() {
         <p className="text-sm text-muted-foreground">People with a link and its code can see that report. Revoke a link to stop it working right away.</p>
       </div>
       {error && <p className="text-sm text-danger">{error}</p>}
-      <ul className="divide-y divide-border rounded-control border border-border">
+      <ul className="relative divide-y divide-border rounded-control border border-border">
+        <AnimatePresence initial={false} mode="popLayout">
         {shares?.map((s) => (
-          <li key={s.id} className="flex flex-wrap items-center gap-2 p-3">
+          <motion.li key={s.id} layout="position" variants={fadeUp} initial="hidden" animate="show" exit="exit" className="flex flex-wrap items-center gap-2 p-3">
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">{s.role || "Interview"}</span>
               <span className="block text-xs text-muted-foreground">
@@ -2650,8 +2867,9 @@ function SharedLinks() {
                 {revoking === s.id ? <Spinner /> : null} Revoke
               </button>
             </div>
-          </li>
+          </motion.li>
         ))}
+        </AnimatePresence>
       </ul>
       <p className="hint">Lost a code? Revoke that link and share the report again to get a new one.</p>
     </section>

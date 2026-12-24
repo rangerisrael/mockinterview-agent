@@ -35,6 +35,8 @@ export const CLIPS = {
   talk: ["/mixamo/Talking.fbx", "/mixamo/Talking (1).fbx"],
   greet: "/mixamo/Standing Greeting.fbx",
   handshake: "/mixamo/Shaking Hands 2.fbx",
+  /** Seated pose: drives the hips and legs; the other clips then move only the upper body. */
+  sit: "/mixamo/Sitting Idle.fbx",
 } as const;
 
 /** The Mixamo skeleton that drives every avatar (Beta, from the Talking clip). */
