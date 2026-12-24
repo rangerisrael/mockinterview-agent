@@ -56,14 +56,14 @@ export const PROVIDERS: ProviderDef[] = [
   },
 ];
 
-interface Candidate {
+export interface Candidate {
   def: ProviderDef;
   key: string;
   model?: string;
 }
 
 /** Reads and validates a user-supplied key from request headers. Never logged or stored. */
-function userCandidate(req: Request): Candidate | null {
+export function userCandidate(req: Request): Candidate | null {
   const id = req.headers.get("x-ai-provider")?.trim() as ProviderId | undefined;
   const key = req.headers.get("x-ai-key")?.trim();
   const model = req.headers.get("x-ai-model")?.trim();
@@ -84,7 +84,7 @@ export class AIError extends Error {
 }
 
 /** Builds an AIError from a failed HTTP response, reading the provider's error text. */
-async function errorFrom(res: Response, what: string): Promise<AIError> {
+export async function errorFrom(res: Response, what: string): Promise<AIError> {
   const body = (await res.text().catch(() => "")).slice(0, 600);
   const { kind, retryAfter } = classifyAIError(res.status, body, res.headers.get("retry-after"));
   const reason = body.match(/"message"\s*:\s*"([^"]{1,160})/)?.[1] ?? "";
@@ -92,7 +92,7 @@ async function errorFrom(res: Response, what: string): Promise<AIError> {
 }
 
 /** fetch with a hard time limit, so a stuck provider can't hang the request. */
-async function fetchWithin(ms: number, url: string, init: RequestInit = {}): Promise<Response> {
+export async function fetchWithin(ms: number, url: string, init: RequestInit = {}): Promise<Response> {
   try {
     return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
   } catch (e) {

@@ -65,6 +65,8 @@ import {
   Plus,
   RotateCcw,
   Sparkles,
+  AudioLines,
+  ListChecks,
   X,
 } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -77,6 +79,7 @@ import { cn } from "@/lib/utils";
 /** shadcn Button with motion gestures (press feedback on primary actions). */
 const MotionButton = motion.create(Button);
 import { Hero, SAMPLE_RESUME, SessionPreview } from "./Landing";
+import VoiceInterview from "./VoiceInterview";
 import { DEFAULT_PER_SKILL, MAX_PER_SKILL, MAX_QUESTIONS, questionTotal, usesSkillPlan } from "@/lib/plan";
 import {
   canSpeak,
@@ -91,7 +94,9 @@ import {
   useVoices,
 } from "@/lib/speech";
 
-type Step = "upload" | "setup" | "session" | "report";
+type Step = "upload" | "setup" | "session" | "report" | "voice";
+/** What the candidate chose on the landing page. */
+type Practice = "structured" | "voice";
 
 const STEPS: { id: Step; label: string }[] = [
   { id: "upload", label: "Resume" },
@@ -211,6 +216,7 @@ function PrivacyToggle({ compact = false }: { compact?: boolean }) {
 /* ---------- Shell ---------- */
 export default function InterviewApp() {
   const [step, setStep] = useState<Step>("upload");
+  const [practice, setPractice] = useState<Practice>("structured");
   const [showPrivate, setShowPrivate] = useState(false);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [resumeText, setResumeText] = useState("");
@@ -278,7 +284,7 @@ export default function InterviewApp() {
       setProfile(data.profile);
       setResumeText(data.resumeText);
       if (data.profile.headline) setOptions((o) => ({ ...o, role: data.profile.headline }));
-      setStep("setup");
+      setStep(practice === "voice" ? "voice" : "setup");
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Upload failed";
       setError(msg);
@@ -361,14 +367,14 @@ export default function InterviewApp() {
         id="main"
         className={cn(
           "mx-auto w-full flex-1 px-4 py-6 transition-[max-width] duration-300 ease-out sm:px-6 sm:py-10",
-          view === "upload" || view === "setup" || (view === "session" && options.interviewer !== "off")
+          view === "upload" || view === "setup" || view === "voice" || (view === "session" && options.interviewer !== "off")
             ? "max-w-6xl"
             : view === "report" || view === "past" || view === "shared"
               ? "max-w-5xl"
               : "max-w-3xl",
         )}
       >
-        {!shared && !historyOpen && <Stepper current={step} />}
+        {!shared && !historyOpen && step !== "voice" && <Stepper current={step} />}
 
         {!shared && !historyOpen && error && (
           <p role="alert" className="mb-4 rounded-control border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
@@ -388,7 +394,10 @@ export default function InterviewApp() {
           )
         ) : (
         <>
-        {step === "upload" && <UploadStep busy={busy} onSubmit={handleUpload} />}
+        {step === "upload" && <UploadStep busy={busy} onSubmit={handleUpload} practice={practice} onPractice={setPractice} />}
+        {step === "voice" && profile && (
+          <VoiceInterview profile={profile} resumeText={resumeText} role={options.role} level={options.level} onExit={() => setStep("upload")} />
+        )}
         {step === "setup" && profile && (
           <SetupStep profile={profile} options={options} setOptions={setOptions} busy={busy} onStart={startSession} />
         )}
@@ -514,7 +523,45 @@ function Stepper({ current }: { current: Step }) {
 /* ---------- Upload ---------- */
 const MAX_BYTES = 5 * 1024 * 1024;
 
-function UploadStep({ busy, onSubmit }: { busy: boolean; onSubmit: (f: FormData) => void }) {
+const PRACTICE: { id: Practice; title: string; text: string; icon: typeof AudioLines }[] = [
+  { id: "structured", title: "Structured interview", text: "Questions on screen, a timer, coding challenges and a scored report.", icon: ListChecks },
+  { id: "voice", title: "Live voice conversation", text: "Talk naturally with an AI interviewer who listens and follows up. Needs an OpenAI key.", icon: AudioLines },
+];
+
+/** Landing: how to practice. */
+function PracticePicker({ value, onChange }: { value: Practice; onChange: (p: Practice) => void }) {
+  return (
+    <fieldset>
+      <legend className="label">How do you want to practice?</legend>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {PRACTICE.map(({ id, title, text, icon: Icon }) => (
+          <label key={id} className={choiceCard(value === id, "items-start p-4")}>
+            <input type="radio" name="practice" value={id} checked={value === id} onChange={() => onChange(id)} className="sr-only" />
+            <span className={cn("grid size-9 shrink-0 place-items-center rounded-lg", value === id ? "bg-brand text-on-brand" : "bg-surface-2 text-brand")} aria-hidden="true">
+              <Icon className="size-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block font-semibold">{title}</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">{text}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+function UploadStep({
+  busy,
+  onSubmit,
+  practice,
+  onPractice,
+}: {
+  busy: boolean;
+  onSubmit: (f: FormData) => void;
+  practice: Practice;
+  onPractice: (p: Practice) => void;
+}) {
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState("");
   const [drag, setDrag] = useState(false);
@@ -555,6 +602,7 @@ function UploadStep({ busy, onSubmit }: { busy: boolean; onSubmit: (f: FormData)
               }}
             >
               <div className="space-y-5 p-4 sm:p-6">
+                <PracticePicker value={practice} onChange={onPractice} />
                 <motion.div
                   onDragOver={(e) => {
                     e.preventDefault();
