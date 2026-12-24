@@ -1,0 +1,9 @@
+{
+  "team": [
+    { "id": "frontend", "name": "Frontend" },
+    { "id": "backend", "name": "Backend" },
+    { "id": "ai", "name": "AI" }
+  ],
+  "containers": {},
+  "logs": []
+}

@@ -45,12 +45,15 @@ export function AISettingsButton() {
     <>
       <button
         type="button"
-        className="btn-secondary px-3!"
+        className="btn-secondary min-w-11 px-3!"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         title={status ? `${status.title}. Open AI settings.` : "AI settings"}
       >
-        <span className={`size-2 rounded-full ${dot}`} aria-hidden="true" />
+        <span className="relative grid size-2.5 place-items-center" aria-hidden="true">
+          <span className={`absolute -inset-[3px] rounded-full opacity-20 ${dot}`} />
+          <span className={`relative size-2 rounded-full ring-2 ring-surface ${dot}`} />
+        </span>
         <span className="sr-only sm:not-sr-only">
           {settings?.key ? `AI: ${label}` : label}
           {status && <span className={serious ? "text-danger" : "text-warning"}> · {status.badge}</span>}
@@ -141,9 +144,9 @@ function AISettingsDialog({ onClose }: { onClose: () => void }) {
             <h2 id="ai-title" className="text-lg font-semibold">
               AI settings
             </h2>
-            <p className="mt-1 text-sm text-muted">Use your own API key to generate and score questions.</p>
+            <p className="mt-1 text-sm text-muted-foreground">Use your own API key to generate and score questions.</p>
           </div>
-          <button type="button" onClick={onClose} className="grid size-11 shrink-0 place-items-center rounded-control text-muted hover:bg-surface-2" aria-label="Close">
+          <button type="button" onClick={onClose} className="grid size-11 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-surface-2" aria-label="Close">
             ✕
           </button>
         </div>
@@ -163,7 +166,7 @@ function AISettingsDialog({ onClose }: { onClose: () => void }) {
                 >
                   <input type="radio" name="provider" className="sr-only" checked={on} onChange={() => set("provider", id)} />
                   <span className="font-medium">{p.name}</span>
-                  <span className={`text-xs ${p.free ? "text-success" : "text-muted"}`}>{p.free ? "Free tier" : "Paid"}</span>
+                  <span className={`text-xs ${p.free ? "text-success" : "text-muted-foreground"}`}>{p.free ? "Free tier" : "Paid"}</span>
                 </label>
               );
             })}
@@ -199,7 +202,7 @@ function AISettingsDialog({ onClose }: { onClose: () => void }) {
 
         <div>
           <label htmlFor="ai-model" className="label">
-            Model <span className="font-normal text-muted">(optional)</span>
+            Model <span className="font-normal text-muted-foreground">(optional)</span>
           </label>
           <select id="ai-model" className="field font-mono" value={form.model} onChange={(e) => set("model", e.target.value)}>
             <option value="">Automatic{autoModel ? ` (${autoModel})` : " (recommended)"}</option>
@@ -217,7 +220,7 @@ function AISettingsDialog({ onClose }: { onClose: () => void }) {
           <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-[var(--brand)]" checked={form.remember} onChange={(e) => set("remember", e.target.checked)} />
           <span>
             Remember on this device
-            <span className="block text-xs text-muted">Otherwise the key is cleared when you close the tab.</span>
+            <span className="block text-xs text-muted-foreground">Otherwise the key is cleared when you close the tab.</span>
           </span>
         </label>
 
@@ -225,14 +228,14 @@ function AISettingsDialog({ onClose }: { onClose: () => void }) {
           <p
             role="status"
             className={`rounded-control p-3 text-sm ${
-              status.kind === "ok" ? "bg-success/10 text-success" : status.kind === "error" ? "bg-danger/10 text-danger" : "bg-surface-2 text-muted"
+              status.kind === "ok" ? "bg-success/10 text-success" : status.kind === "error" ? "bg-danger/10 text-danger" : "bg-surface-2 text-muted-foreground"
             }`}
           >
             {status.kind === "testing" ? "Testing your key…" : status.text}
           </p>
         )}
 
-        <p className="rounded-control bg-surface-2 p-3 text-xs text-muted">
+        <p className="rounded-control bg-surface-2 p-3 text-xs text-muted-foreground">
           🔒 Your key stays in this browser. It is sent to this app&apos;s server only to call {info.name} for your requests and is never stored there.
           {" "}Without a key, the app runs in offline mode with a built-in question bank.
         </p>

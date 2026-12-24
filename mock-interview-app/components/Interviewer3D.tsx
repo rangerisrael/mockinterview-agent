@@ -6,6 +6,7 @@ import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { CLIPS, MIXAMO_SOURCE, POLYGON_BONES, POLYGON_TEXTURE, avatarById, type AvatarInfo } from "@/lib/avatars";
 import { speechActivity } from "@/lib/speech";
+import { buildOffice, type Office } from "./office/buildOffice";
 
 export type Cue = { kind: "greet" | "handshake"; key: number } | null;
 type Status = "loading" | "ready" | "fallback";
@@ -157,28 +158,85 @@ function nod(bone: THREE.Object3D, angle: number) {
   bone.quaternion.copy(parentInv.multiply(turn.multiply(world)));
 }
 
+/* ---------- Office camera: walk in from the door, then sit down facing the desk ---------- */
+/** Seated, eye-level framing over the desk (cm). */
+const SEAT = { pos: new THREE.Vector3(0, 122, 262), look: new THREE.Vector3(0, 128, 0), fov: 30 };
+/** Doorway on the right-hand front of the room. */
+const DOOR = { pos: new THREE.Vector3(215, 166, 530), look: new THREE.Vector3(-30, 140, 0), fov: 52 };
+const WALK_PATH = new THREE.CatmullRomCurve3([
+  DOOR.pos.clone(),
+  new THREE.Vector3(150, 165, 420),
+  new THREE.Vector3(55, 164, 330),
+  new THREE.Vector3(6, 160, 290),
+]);
+const WALK_S = 2.4;
+const SIT_S = 0.9;
+const ENTRANCE_S = WALK_S + SIT_S;
+/** Longest wait for the avatar before the interview starts anyway (seconds). */
+const LOAD_TIMEOUT_MS = 9000;
+
+const easeInOut = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const easeOut = (x: number) => 1 - Math.pow(1 - x, 3);
+
+/** Camera pose at entrance time t (seconds). */
+function entrancePose(t: number, out: { pos: THREE.Vector3; look: THREE.Vector3; fov: number }) {
+  if (t < WALK_S) {
+    const p = easeInOut(t / WALK_S);
+    WALK_PATH.getPointAt(p, out.pos);
+    // A gentle step bob that fades out as you arrive.
+    out.pos.y += Math.sin(p * Math.PI * 9) * 1.6 * (1 - p);
+    out.look.lerpVectors(DOOR.look, SEAT.look, p * 0.85);
+    out.fov = DOOR.fov + (SEAT.fov + 8 - DOOR.fov) * p;
+  } else {
+    const p = easeOut(Math.min(1, (t - WALK_S) / SIT_S));
+    out.pos.lerpVectors(WALK_PATH.getPointAt(1), SEAT.pos, p);
+    out.look.lerpVectors(DOOR.look.clone().lerp(SEAT.look, 0.85), SEAT.look, p);
+    out.fov = SEAT.fov + 8 - 8 * p;
+  }
+  return out;
+}
+
 /* ---------- Component ---------- */
 interface Controls {
   setSpeaking(on: boolean): void;
   cue(kind: "greet" | "handshake"): void;
 }
 
+type Phase = "arriving" | "walking" | "seated";
+
 export default function Interviewer3D({
   avatarId,
   speaking,
   cue,
   className = "",
+  variant = "portrait",
+  entrance = false,
+  onEntered,
 }: {
   avatarId: string;
   speaking: boolean;
   cue: Cue;
   className?: string;
+  /** "portrait": the avatar alone (setup preview). "office": the interview room with a walk-in. */
+  variant?: "portrait" | "office";
+  /** Office only: play the walk-in from the door (skipped automatically with reduced motion). */
+  entrance?: boolean;
+  /** Office only: called once when the camera has settled (or the walk-in was skipped or failed). */
+  onEntered?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const ctl = useRef<Controls | null>(null);
   const want = useRef({ speaking, cue });
+  const entered = useRef(onEntered);
+  const skipRef = useRef<() => void>(() => {});
   const [status, setStatus] = useState<Status>("loading");
+  const [phase, setPhase] = useState<Phase>(variant === "office" && entrance ? "arriving" : "seated");
   const avatar = avatarById(avatarId);
+  const office = variant === "office";
+
+  useEffect(() => {
+    entered.current = onEntered;
+  }, [onEntered]);
 
   useEffect(() => {
     want.current.speaking = speaking;
@@ -190,37 +248,125 @@ export default function Interviewer3D({
     if (cue) ctl.current?.cue(cue.kind);
   }, [cue]);
 
+  // Esc skips the walk-in.
+  useEffect(() => {
+    if (phase === "seated") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") skipRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [phase]);
+
   useEffect(() => {
     const el = host.current;
     if (!el) return;
     let disposed = false;
     let raf = 0;
     let visible = true;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Phones and touch tablets get a lighter room: no shadows, fewer props, lower pixel ratio.
+    const lite = office && window.matchMedia("(max-width: 767px), (pointer: coarse)").matches;
+
+    /* Entrance state (office only). */
+    let walkFrom = -1; // seconds into the render loop when the walk started; -1 = not started
+    let seated = !office || !entrance || reduceMotion;
+    let greeted = false;
+    let notified = false;
+    const notifyEntered = () => {
+      if (notified) return;
+      notified = true;
+      entered.current?.();
+    };
+    let playCueRef: ((kind: "greet" | "handshake") => void) | null = null;
+    const greetOnce = () => {
+      if (greeted || !playCueRef) return;
+      greeted = true;
+      playCueRef("greet");
+    };
+    const finishEntrance = () => {
+      if (seated && notified) return;
+      seated = true;
+      if (!disposed) setPhase("seated");
+      greetOnce();
+      notifyEntered();
+    };
+    skipRef.current = finishEntrance;
+    if (office && seated)
+      queueMicrotask(() => {
+        if (disposed) return;
+        setPhase("seated");
+        notifyEntered();
+      });
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "low-power" });
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: !office,
+        powerPreference: office && !lite ? "high-performance" : "low-power",
+      });
     } catch {
-      queueMicrotask(() => !disposed && setStatus("fallback"));
+      queueMicrotask(() => {
+        if (disposed) return;
+        setStatus("fallback");
+        setPhase("seated");
+        notifyEntered();
+      });
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, lite ? 1.5 : 2));
     renderer.domElement.className = "block size-full";
     renderer.domElement.setAttribute("aria-hidden", "true");
     el.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(26, 1, 1, 2000);
-    // Waist-up framing with room above the head for waves and gestures.
-    camera.position.set(0, 142, 305);
-    camera.lookAt(0, 124, 0);
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x8888aa, 2.4));
-    const key = new THREE.DirectionalLight(0xffffff, 2.2);
-    key.position.set(80, 220, 260);
-    scene.add(key);
-    const rim = new THREE.DirectionalLight(0xa5b4fc, 1.2);
-    rim.position.set(-160, 180, -120);
-    scene.add(rim);
+    let room: Office | null = null;
+    const pose = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: SEAT.fov };
+
+    if (office) {
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.08;
+      if (!lite) {
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFShadowMap;
+      }
+      scene.background = new THREE.Color(0xefe5d6);
+      room = buildOffice({
+        lite,
+        shadows: !lite,
+        name: avatar.name,
+        title: avatar.title,
+        anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()),
+      });
+      scene.add(room.group);
+      const start = seated ? SEAT : DOOR;
+      pose.pos.copy(start.pos);
+      pose.look.copy(start.look);
+      pose.fov = start.fov;
+    } else {
+      // Waist-up framing with room above the head for waves and gestures.
+      camera.position.set(0, 142, 305);
+      camera.lookAt(0, 124, 0);
+      scene.add(new THREE.HemisphereLight(0xffffff, 0x8888aa, 2.4));
+      const key = new THREE.DirectionalLight(0xffffff, 2.2);
+      key.position.set(80, 220, 260);
+      scene.add(key);
+      const rim = new THREE.DirectionalLight(0xa5b4fc, 1.2);
+      rim.position.set(-160, 180, -120);
+      scene.add(rim);
+    }
+    const applyPose = () => {
+      camera.position.copy(pose.pos);
+      camera.lookAt(pose.look);
+      if (camera.fov !== pose.fov) {
+        camera.fov = pose.fov;
+        camera.updateProjectionMatrix();
+      }
+    };
+    if (office) applyPose();
 
     const resize = () => {
       const w = el.clientWidth || 1;
@@ -235,7 +381,8 @@ export default function Interviewer3D({
     const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting));
     io.observe(el);
 
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Don't keep the room waiting forever on a slow connection.
+    const loadTimer = office && !seated ? window.setTimeout(finishEntrance, LOAD_TIMEOUT_MS) : 0;
 
     async function build(info: AvatarInfo) {
       // The Mixamo rig always drives the motion; POLYGON characters copy it.
@@ -266,33 +413,89 @@ export default function Interviewer3D({
         head = tgt.getObjectByName("head");
       }
       shown.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).frustumCulled = false;
+        if ((o as THREE.Mesh).isMesh) {
+          (o as THREE.Mesh).frustumCulled = false;
+          if (office && !lite) (o as THREE.Mesh).castShadow = true;
+        }
       });
       scene.add(shown);
       const chest = shown.getObjectByName(info.rig === "polygon" ? "spine_03" : "mixamorigSpine2");
       return { src, retarget, head, chest, talk0, greet, listen };
     }
 
+    type Rig = Awaited<ReturnType<typeof build>>;
+    let rig: Rig | null = null;
+    let mixer: THREE.AnimationMixer | null = null;
+    const acts: Partial<Record<"idle" | "talk0" | "talk1" | "greet" | "handshake", THREE.AnimationAction>> = {};
+
+    /* Render loop: starts at once in the office (the room shows while the avatar loads). */
+    let last = performance.now();
+    let t = 0;
+    const frame = () => {
+      raf = requestAnimationFrame(frame);
+      const nowMs = performance.now();
+      const dt = Math.min((nowMs - last) / 1000, 0.1);
+      last = nowMs;
+      if (!visible || document.hidden) return;
+      t += dt;
+      if (office) {
+        if (!seated && walkFrom >= 0) {
+          const e = t - walkFrom;
+          // The interviewer looks up and greets you as you cross the room.
+          if (e > WALK_S * 0.45) greetOnce();
+          if (e >= ENTRANCE_S) finishEntrance();
+          else entrancePose(e, pose);
+        }
+        if (seated) {
+          pose.pos.copy(SEAT.pos);
+          pose.look.copy(SEAT.look);
+          pose.fov = SEAT.fov;
+        }
+        applyPose();
+      }
+      if (rig && mixer) {
+        mixer.update(dt);
+        rig.retarget?.();
+        // Listening: slow breathing plus an attentive "mm-hmm" nod every few seconds.
+        const listenWeight = acts.idle!.enabled ? acts.idle!.getEffectiveWeight() : 0;
+        if (listenWeight > 0.01 && !reduceMotion) {
+          if (rig.chest) nod(rig.chest, 0.015 * Math.sin(t * 1.6) * listenWeight);
+          const beat = (t % 4.5) / 4.5;
+          const mmHmm = beat > 0.82 ? Math.sin(((beat - 0.82) / 0.18) * Math.PI * 2) * 0.06 : 0;
+          if (rig.head) nod(rig.head, (0.02 * Math.sin(t * 0.7) + Math.max(0, mmHmm)) * listenWeight);
+        }
+        if (rig.head && !reduceMotion) {
+          speechActivity.pulse *= Math.pow(0.02, dt);
+          const talking = want.current.speaking;
+          nod(rig.head, 0.07 * speechActivity.pulse + (talking ? 0.02 * Math.sin(t * 7) : 0));
+        }
+      }
+      if (office || rig) renderer.render(scene, camera);
+    };
+    if (office) frame();
+
     (async () => {
-      let rig: Awaited<ReturnType<typeof build>>;
+      let built: Rig;
       try {
-        rig = await build(avatar);
+        built = await build(avatar);
       } catch {
         try {
-          rig = await build(avatarById("beta"));
+          built = await build(avatarById("beta"));
         } catch {
-          if (!disposed) setStatus("fallback");
+          if (disposed) return;
+          setStatus("fallback");
+          if (office) finishEntrance();
           return;
         }
       }
       if (disposed) return;
+      rig = built;
 
-      const mixer = new THREE.AnimationMixer(rig.src);
-      const acts: Partial<Record<"idle" | "talk0" | "talk1" | "greet" | "handshake", THREE.AnimationAction>> = {
-        idle: mixer.clipAction(rig.listen),
-        talk0: mixer.clipAction(rig.talk0),
-        greet: mixer.clipAction(rig.greet),
-      };
+      mixer = new THREE.AnimationMixer(rig.src);
+      acts.idle = mixer.clipAction(rig.listen);
+      acts.talk0 = mixer.clipAction(rig.talk0);
+      acts.greet = mixer.clipAction(rig.greet);
+      const m = mixer;
       let current: THREE.AnimationAction | null = null;
       let oneShot = false;
       let talkIdx = 0;
@@ -318,13 +521,14 @@ export default function Interviewer3D({
         current = a;
         el.dataset.anim = a.getClip().name;
       };
-      mixer.addEventListener("finished", (e) => {
+      playCueRef = playCue;
+      m.addEventListener("finished", (e) => {
         if (e.action === current && oneShot) {
           oneShot = false;
           fadeTo(base());
         }
       });
-      mixer.addEventListener("loop", (e) => {
+      m.addEventListener("loop", (e) => {
         // Alternate the two talking clips so long answers don't look repetitive.
         if (e.action === current && want.current.speaking && acts.talk1) {
           talkIdx ^= 1;
@@ -342,68 +546,68 @@ export default function Interviewer3D({
       if (want.current.cue) playCue(want.current.cue.kind);
       setStatus("ready");
 
+      if (office) {
+        // The walk-in starts once the interviewer is there to greet you.
+        if (seated) greetOnce();
+        else {
+          clearTimeout(loadTimer);
+          walkFrom = t;
+          setPhase("walking");
+        }
+      } else frame();
+
       // Extra clips load in the background.
       void Promise.allSettled([loadClip(CLIPS.talk[1]), loadClip(CLIPS.handshake)]).then(([t1, h]) => {
         if (disposed) return;
-        if (t1.status === "fulfilled") acts.talk1 = mixer.clipAction(t1.value);
-        if (h.status === "fulfilled") acts.handshake = mixer.clipAction(h.value);
+        if (t1.status === "fulfilled") acts.talk1 = m.clipAction(t1.value);
+        if (h.status === "fulfilled") acts.handshake = m.clipAction(h.value);
         // A handshake requested while loading still plays.
         if (want.current.cue?.kind === "handshake" && !oneShot && acts.handshake) playCue("handshake");
       });
-
-      const clock = new THREE.Clock();
-      let t = 0;
-      const frame = () => {
-        raf = requestAnimationFrame(frame);
-        const dt = Math.min(clock.getDelta(), 0.1);
-        if (!visible || document.hidden) return;
-        t += dt;
-        mixer.update(dt);
-        rig.retarget?.();
-        // Listening: slow breathing plus an attentive "mm-hmm" nod every few seconds.
-        const listenWeight = acts.idle!.enabled ? acts.idle!.getEffectiveWeight() : 0;
-        if (listenWeight > 0.01 && !reduceMotion) {
-          if (rig.chest) nod(rig.chest, 0.015 * Math.sin(t * 1.6) * listenWeight);
-          const beat = (t % 4.5) / 4.5;
-          const mmHmm = beat > 0.82 ? Math.sin(((beat - 0.82) / 0.18) * Math.PI * 2) * 0.06 : 0;
-          if (rig.head) nod(rig.head, (0.02 * Math.sin(t * 0.7) + Math.max(0, mmHmm)) * listenWeight);
-        }
-        if (rig.head && !reduceMotion) {
-          speechActivity.pulse *= Math.pow(0.02, dt);
-          const talking = want.current.speaking;
-          nod(rig.head, 0.07 * speechActivity.pulse + (talking ? 0.02 * Math.sin(t * 7) : 0));
-        }
-        renderer.render(scene, camera);
-      };
-      frame();
     })();
 
     return () => {
       disposed = true;
       ctl.current = null;
+      skipRef.current = () => {};
       cancelAnimationFrame(raf);
+      clearTimeout(loadTimer);
       ro.disconnect();
       io.disconnect();
+      mixer?.stopAllAction();
       scene.traverse((o) => {
-        const m = (o as THREE.Mesh).material;
-        if (m && !Array.isArray(m) && m.type === "MeshLambertMaterial") m.dispose();
+        const mat = (o as THREE.Mesh).material;
+        // Avatar materials are per mount; geometry and the atlas are shared through the cache.
+        if (mat && !Array.isArray(mat) && mat.type === "MeshLambertMaterial" && (o as THREE.SkinnedMesh).isSkinnedMesh) mat.dispose();
       });
+      room?.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     };
-    // Rebuild only when the character changes.
+    // Rebuild only when the character or the scene type changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [avatar.id]);
+  }, [avatar.id, office]);
 
   return (
     <div className={`relative overflow-hidden ${className}`}>
       <div ref={host} className="absolute inset-0" />
-      {status === "loading" && (
-        <div className="absolute inset-0 grid place-items-center">
-          <span className="size-8 animate-spin rounded-full border-2 border-brand/30 border-t-brand" aria-hidden="true" />
-          <span className="sr-only">Loading interviewer</span>
-        </div>
-      )}
+      {status === "loading" &&
+        (office ? (
+          <div className="absolute inset-0 grid place-items-center bg-bg/90 backdrop-blur-sm" role="status">
+            <div className="flex flex-col items-center gap-3 text-center">
+              <span className="grid size-11 place-items-center rounded-xl bg-brand text-on-brand shadow-[var(--card-shadow)]" aria-hidden="true">
+                <span className="size-5 animate-spin rounded-full border-2 border-on-brand/30 border-t-on-brand" />
+              </span>
+              <p className="font-display text-sm font-semibold text-fg">Preparing the interview room…</p>
+              <p className="text-xs text-muted-foreground">{avatar.name} will be with you in a moment.</p>
+            </div>
+          </div>
+        ) : (
+          <div className="absolute inset-0 grid place-items-center">
+            <span className="size-8 animate-spin rounded-full border-2 border-brand/30 border-t-brand" aria-hidden="true" />
+            <span className="sr-only">Loading interviewer</span>
+          </div>
+        ))}
       {status === "fallback" && (
         <div className="absolute inset-0 grid place-items-center" aria-hidden="true">
           <span
@@ -414,6 +618,16 @@ export default function Interviewer3D({
             {avatar.name[0]}
           </span>
         </div>
+      )}
+      {office && phase !== "seated" && status !== "fallback" && (
+        <button
+          type="button"
+          onClick={() => skipRef.current()}
+          className="absolute top-3 right-3 inline-flex min-h-11 items-center gap-2 rounded-full border border-white/25 bg-black/60 px-4 text-sm font-medium text-white backdrop-blur-md transition-colors hover:bg-black/70"
+        >
+          Skip
+          <kbd className="rounded border border-white/30 px-1.5 font-mono text-[10px] leading-4">Esc</kbd>
+        </button>
       )}
     </div>
   );

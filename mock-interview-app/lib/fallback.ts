@@ -58,10 +58,24 @@ const TECH: Record<string, Bank[]> = {
   Git: [
     T({ type: "mcq", topic: "Git", difficulty: "easy", prompt: "Which command safely undoes a pushed commit without rewriting history?", options: ["git revert", "git reset --hard", "git push --force", "git clean"], answerIndex: 0, explanation: "revert creates a new commit that reverses the change." }),
   ],
+  Rust: [
+    T({ type: "mcq", topic: "Rust", difficulty: "medium", prompt: "Which statement about Rust borrowing is true?", options: ["You can have many `&mut` references to a value at once", "You can have either one `&mut` reference or any number of `&` references at a time", "Borrowing copies the value", "References may outlive the value they point to"], answerIndex: 1, explanation: "The borrow checker allows one mutable reference or any number of shared references, never both, and references cannot outlive their owner." }),
+    T({ type: "open", topic: "Rust", difficulty: "medium", prompt: "Explain ownership, moves and borrowing in Rust. How do they prevent memory bugs without a garbage collector?", keyPoints: ["each value has one owner", "move transfers ownership", "drop when owner goes out of scope", "shared vs mutable borrows", "lifetimes checked at compile time"] }),
+    T({ type: "open", topic: "Rust", difficulty: "medium", prompt: "How do you handle errors in Rust? Compare `Result`, `Option`, the `?` operator and `panic!`.", keyPoints: ["Result for recoverable errors", "Option for absence", "? propagates errors", "panic for unrecoverable bugs", "custom error types (thiserror/anyhow)"] }),
+    T({ type: "open", topic: "Rust", difficulty: "hard", prompt: "How do you share state safely between threads or async tasks in Rust?", keyPoints: ["Send and Sync", "Arc for shared ownership", "Mutex/RwLock", "channels", "avoid holding locks across .await"] }),
+  ],
   Jest: [
     T({ type: "open", topic: "Testing", difficulty: "medium", prompt: "How do you decide what to unit test versus integration test, and how do you avoid flaky tests?", keyPoints: ["test pyramid", "mock external services", "deterministic data", "avoid timing dependence"] }),
   ],
 };
+
+/** Skill-specific questions for a skill the bank has no entries for (e.g. one the user typed in). */
+const skillQuestions = (skill: string): Bank[] => [
+  T({ type: "open", topic: skill, difficulty: "easy", prompt: `What problems is ${skill} best suited for, and when would you choose something else?`, keyPoints: ["core strengths", "typical use cases", "limitations", "alternatives and trade-offs"] }),
+  T({ type: "open", topic: skill, difficulty: "medium", prompt: `Describe a project where you used ${skill}. What design decisions and trade-offs did you make?`, keyPoints: ["context and goal", "key design decisions", "trade-offs", "measurable result"] }),
+  T({ type: "open", topic: skill, difficulty: "medium", prompt: `How do you handle errors and edge cases when working with ${skill}? Give a concrete example.`, keyPoints: ["idiomatic error handling", "validation of inputs", "logging/observability", "concrete example"] }),
+  T({ type: "open", topic: skill, difficulty: "hard", prompt: `How do you test, debug and find performance problems in a ${skill} codebase?`, keyPoints: ["testing tools and strategy", "debugging approach", "profiling/measuring", "fixing and verifying"] }),
+];
 
 const GENERIC_TECH: Bank[] = [
   T({ type: "open", topic: "Problem solving", difficulty: "medium", prompt: "Production is suddenly slow. Walk me through how you diagnose it end to end.", keyPoints: ["check monitoring/logs", "isolate frontend vs backend vs database", "recent deploys", "reproduce", "fix and add alert"] }),
@@ -95,6 +109,8 @@ export function fallbackQuestions(
   for (const s of skills) {
     const key = Object.keys(TECH).find((k) => norm(k) === norm(s) || (norm(s) === "sql" && k === "PostgreSQL"));
     if (key) tech.push(...TECH[key]);
+    // A focus skill the bank doesn't know (e.g. typed in by the user) still gets questions about it.
+    else if (focus.length) tech.push(...skillQuestions(s));
   }
   // With a focus, only pad with generic questions when the bank has too few.
   if (!focus.length || tech.length < count) tech.push(...GENERIC_TECH);

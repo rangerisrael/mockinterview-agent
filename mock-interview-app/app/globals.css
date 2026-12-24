@@ -1,75 +1,160 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
-/* Design tokens (see .claude/skills/ui-design/references/design-tokens.md) */
+/*
+  Design tokens (see .claude/skills/ui-design/references/design-tokens.md).
+  One palette, exposed two ways:
+  - shadcn/ui names (background, foreground, card, primary, muted = a BACKGROUND, muted-foreground = text, ...)
+  - this app's own aliases (bg, surface, surface-2, fg, brand, on-brand, ...), used by the existing markup.
+  Contrast pairs were checked with scripts/check_contrast.py (AA or better).
+*/
 :root {
-  --bg: #f6f7fb;
+  /* Base palette: forest green on warm cream, amber for highlights. */
+  --bg: #f7f6f1;
   --surface: #ffffff;
-  --surface-2: #f1f2f7;
-  --border: #e2e4ec;
-  --text: #16171d;
-  --text-muted: #52525b;
-  --brand: #4f46e5;
-  --brand-hover: #4338ca;
+  --surface-2: #f0eee6;
+  --border: #e4e1d6;
+  --input: #8f8a7a; /* 3.45:1 on white: form borders meet the 3:1 UI minimum */
+  --text: #15201b;
+  --text-muted: #5b6660;
+  --brand: #1d4b35;
+  --brand-hover: #163b29;
+  --brand-soft: #e3ece6;
   --on-brand: #ffffff;
-  --success: #15803d;
-  --warning: #b45309;
-  --danger: #b91c1c;
-  --ring: #6366f1;
+  --amber: #b45309;
+  --amber-soft: #fdf4e3;
+  --success: #166534;
+  --warning: #a3470a; /* amber text tone; --amber is for fills and icons */
+  --danger: #b42318;
+  --ring: #2f6b4f;
+  --card-shadow: 0 1px 2px rgb(21 32 27 / 0.04), 0 10px 30px -12px rgb(21 32 27 / 0.12);
+  --radius: 0.75rem;
   color-scheme: light dark;
+
+  /* shadcn/ui variable set, mapped onto the palette above. */
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card: var(--surface);
+  --card-foreground: var(--text);
+  --popover: var(--surface);
+  --popover-foreground: var(--text);
+  --primary: var(--brand);
+  --primary-foreground: var(--on-brand);
+  --secondary: var(--surface-2);
+  --secondary-foreground: var(--text);
+  --muted: var(--surface-2);
+  --muted-foreground: var(--text-muted);
+  --accent: var(--surface-2);
+  --accent-foreground: var(--text);
+  --destructive: var(--danger);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #09090b;
-    --surface: #18181b;
-    --surface-2: #27272a;
-    --border: #3f3f46;
-    --text: #fafafa;
-    --text-muted: #a1a1aa;
-    --brand: #818cf8;
-    --brand-hover: #a5b4fc;
-    --on-brand: #0b0b1a;
+    /* Desaturated green-black surfaces; lighter green brand with dark text on it. */
+    --bg: #0e1411;
+    --surface: #161e1a;
+    --surface-2: #1f2924;
+    --border: #2b3731;
+    --input: #5d6b63; /* 3.04:1 on surface */
+    --text: #ecefe9;
+    --text-muted: #9ba79f;
+    --brand: #7fd1a3;
+    --brand-hover: #9fdcb9;
+    --brand-soft: #1c3328;
+    --on-brand: #0b1a12;
+    --amber: #f5b454;
+    --amber-soft: #33270f;
     --success: #4ade80;
-    --warning: #fbbf24;
+    --warning: #f5b454;
     --danger: #f87171;
-    --ring: #818cf8;
+    --ring: #7fd1a3;
+    --card-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -12px rgb(0 0 0 / 0.5);
   }
 }
 
 @theme inline {
+  /* App aliases */
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
-  --color-border: var(--border);
   --color-fg: var(--text);
-  --color-muted: var(--text-muted);
   --color-brand: var(--brand);
   --color-brand-hover: var(--brand-hover);
+  --color-brand-soft: var(--brand-soft);
   --color-on-brand: var(--on-brand);
+  --color-amber: var(--amber);
+  --color-amber-soft: var(--amber-soft);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
-  --radius-card: 1rem;
-  --radius-control: 0.75rem;
-  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 20px rgb(0 0 0 / 0.06);
+
+  /* shadcn/ui */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* Radius: shadcn scale plus the app's card/control names */
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-card: calc(var(--radius) + 4px);
+  --radius-control: calc(var(--radius) - 2px);
+
+  --shadow-card: var(--card-shadow);
+
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-bricolage), var(--font-geist-sans);
 }
 
-html {
-  -webkit-text-size-adjust: 100%;
-}
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
 
-body {
-  background: var(--bg);
-  color: var(--text);
-  font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
-  line-height: 1.6;
-}
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.6;
+  }
 
-:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  * {
+    border-color: var(--border);
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  /* In the base layer so component utilities (e.g. shadcn's focus ring) can override it. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--brand) 22%, transparent);
+  }
 }
 
 @layer components {
@@ -78,25 +163,33 @@ body {
   }
   .btn-primary,
   .btn-secondary {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-control px-5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-control px-5 text-sm font-semibold transition-[background-color,border-color,color,box-shadow,transform] duration-150 ease-out active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 disabled:active:translate-y-0;
   }
   .btn-primary {
-    @apply bg-brand text-on-brand hover:bg-brand-hover;
+    @apply bg-brand text-on-brand shadow-[0_1px_2px_rgb(0_0_0/0.08),inset_0_1px_0_rgb(255_255_255/0.08)] hover:bg-brand-hover;
   }
   .btn-secondary {
-    @apply border border-border bg-surface text-fg hover:bg-surface-2;
+    @apply border border-border bg-surface text-fg shadow-[0_1px_2px_rgb(0_0_0/0.04)] hover:bg-surface-2;
   }
   .field {
-    @apply min-h-11 w-full rounded-control border border-border bg-surface px-3.5 py-2.5 text-base text-fg placeholder:text-muted focus-visible:border-brand sm:text-sm;
+    @apply min-h-11 w-full rounded-control border border-input bg-surface px-3.5 py-2.5 text-base text-fg transition-[border-color,box-shadow] duration-150 placeholder:text-muted-foreground hover:border-fg/50 focus-visible:border-brand focus-visible:shadow-[0_0_0_3px_color-mix(in_oklab,var(--brand)_18%,transparent)] sm:text-sm;
+  }
+  /* Keep Chrome's autofill from painting fields blue/yellow, off-theme. */
+  .field:-webkit-autofill,
+  .field:-webkit-autofill:hover,
+  .field:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--text);
+    -webkit-box-shadow: 0 0 0 1000px var(--surface) inset;
+    caret-color: var(--text);
   }
   .label {
     @apply mb-1.5 block text-sm font-medium;
   }
   .hint {
-    @apply mt-1.5 block text-xs text-muted;
+    @apply mt-1.5 block text-xs text-muted-foreground;
   }
   .badge {
-    @apply inline-flex items-center rounded-full bg-surface-2 px-2.5 py-0.5 text-xs font-medium text-muted;
+    @apply inline-flex items-center rounded-full border border-border bg-surface-2 px-2.5 py-0.5 text-xs font-medium text-muted-foreground;
   }
 }
 

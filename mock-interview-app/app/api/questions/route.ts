@@ -3,6 +3,7 @@ import { z } from "zod";
 import { aiFor, type AI } from "@/lib/ai";
 import { fallbackCoding, fallbackQuestions } from "@/lib/fallback";
 import { MAX_QUESTIONS, skillPlan, type PlanPart } from "@/lib/plan";
+import { modernRule } from "@/lib/modern";
 import type { AIProblem } from "@/lib/aiErrors";
 import type { Profile, Question, SetupOptions } from "@/lib/types";
 
@@ -253,7 +254,7 @@ async function aiQuestionBatch(
         ? "All questions must be type 'open' with keyPoints (3-6 items a strong answer includes)."
         : "Mix roughly 50% 'mcq' (4 options, answerIndex, explanation) and 50% 'open' (with keyPoints).";
   const focus = options.focusSkills.length
-    ? `FOCUS: the candidate wants to practice ONLY these skills/languages: ${options.focusSkills.join(", ")}. Every technical question must be about one of them; spread questions across them evenly and set 'topic' to the skill name.`
+    ? `FOCUS: the candidate wants to practice ONLY these skills/languages: ${options.focusSkills.join(", ")}. Every technical question must be about one of them, even if the resume never mentions it; spread questions across them evenly and set 'topic' to exactly that skill name. Do NOT ask about any other technology from the resume (use the resume only to judge the candidate's level).`
     : "Cover the candidate's strongest resume skills.";
   const kinds = options.kinds;
   const mix =
@@ -276,22 +277,44 @@ async function aiQuestionBatch(
         .join("\n")}`
     : "";
   const data = await ai.askJson(
-    "You are a senior technical interviewer writing a professional mock interview. Tailor every question to the candidate's real resume skills and the target role. Behavioral 'open' questions use STAR framing and their keyPoints are: situation, task, specific action, measurable result, lesson learned. Never invent facts about the candidate.",
-    `Candidate profile: ${JSON.stringify(profile)}\n\nResume excerpt:\n${resumeText.slice(0, 6000)}\n\nTarget role: ${options.role}\nLevel: ${options.level}\nJob description: ${options.jobDescription || "(none)"}\n${focus}\n\nWrite exactly ${count} questions: ${mix}.${order} ${typeRule}${partRule}${avoidRule}\nReturn {"questions":[{type,category,topic,difficulty,prompt,code?,options?,answerIndex?,explanation?,keyPoints?}]}`,
+    "You are a senior technical interviewer writing a professional mock interview. Tailor every question to the candidate's real resume skills and the target role, unless a FOCUS list is given: then technical questions cover only the FOCUS skills. Behavioral 'open' questions use STAR framing and their keyPoints are: situation, task, specific action, measurable result, lesson learned. Never invent facts about the candidate.",
+    `Candidate profile: ${JSON.stringify(profile)}\n\nResume excerpt:\n${resumeText.slice(0, 6000)}\n\nTarget role: ${options.role}\nLevel: ${options.level}\nJob description: ${options.jobDescription || "(none)"}\n${focus}\n${modernRule(options.focusSkills.length ? options.focusSkills : profile.skills)}\n\nWrite exactly ${count} questions: ${mix}.${order} ${typeRule}${partRule}${avoidRule}\nReturn {"questions":[{type,category,topic,difficulty,prompt,code?,options?,answerIndex?,explanation?,keyPoints?}]}`,
     Schema,
     8000,
   );
   // The schema already repaired broken items and dropped unusable ones.
+  // With a focus, drop technical questions about other skills (models drift to the resume's main stack);
+  // the top-up rounds and the offline bank fill the gap.
   return data
+    .flatMap((q) => {
+      if (!options.focusSkills.length || q.category !== "technical") return [q];
+      const skill = focusSkillOf(q, options.focusSkills);
+      return skill ? [{ ...q, topic: skill }] : [];
+    })
     .slice(0, count)
     .map((q, i) => ({ ...q, id: `q${i + 1}` }));
+}
+
+/** The focus skill a question is about: its topic names it, or its text mentions it. Null if it is about something else. */
+function focusSkillOf(q: { topic: string; prompt: string; code?: string }, skills: string[]): string | null {
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9#+]/g, "");
+  const topic = norm(q.topic);
+  const text = `${q.prompt}\n${q.code ?? ""}`.toLowerCase();
+  for (const skill of skills) {
+    const s = norm(skill);
+    if (s && topic && (topic === s || topic.includes(s) || s.includes(topic))) return skill;
+    // "AWS (ECS, S3, SQS)" -> "aws"; "Node.js" -> "node.js"
+    const word = skill.toLowerCase().split(/[\s(),/]+/).find((w) => w.length >= 2); // one letter ("C", "R") would match too much text
+    if (word && new RegExp(`(?<![a-z0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(text)) return skill;
+  }
+  return null;
 }
 
 async function aiCoding(ai: AI, profile: Profile, options: SetupOptions, n: number): Promise<Question[]> {
   const langs = options.focusSkills.length ? options.focusSkills.join(", ") : profile.skills.slice(0, 12).join(", ");
   const data = await ai.askJson(
     "You write fair, self-contained coding interview challenges with correct test cases. Double-check every expected value.",
-    `Write exactly ${n} coding challenges for a ${options.level} ${options.role}.\nLanguages/skills to practice: ${langs}.\nRules:\n- Pick the programming language from that list (javascript, typescript, python, java, php, sql, etc.). If JavaScript or a JS framework (React, Node.js, Next.js) is listed, prefer "javascript" for at least one challenge, because JavaScript tests run in the browser.\n- Difficulty for ${options.level}: junior = easy, mid = easy/medium, senior = medium/hard.\n- Each challenge is ONE pure, deterministic function named functionName: no network/fetch, no files, no DOM, no timers, no randomness, no current date, no imports. Async/fetch tasks are NOT allowed; test pure logic instead.
+    `Write exactly ${n} coding challenges for a ${options.level} ${options.role}.\nLanguages/skills to practice: ${langs}.\n${modernRule(options.focusSkills.length ? options.focusSkills : profile.skills)}\nRules:\n- Pick the programming language from that list (javascript, typescript, python, java, php, sql, etc.). If JavaScript or a JS framework (React, Node.js, Next.js) is listed, prefer "javascript" for at least one challenge, because JavaScript tests run in the browser.\n- Difficulty for ${options.level}: junior = easy, mid = easy/medium, senior = medium/hard.\n- Each challenge is ONE pure, deterministic function named functionName: no network/fetch, no files, no DOM, no timers, no randomness, no current date, no imports. Async/fetch tasks are NOT allowed; test pure logic instead.
 - Expected values must be complete literal JSON (never truncated, never "..."), and short (under 200 characters).\n- prompt: clear task with one example input/output.\n- starterCode: the function signature in that language, formatted on multiple lines with an indented placeholder comment line "your code here" (e.g. "function f(a) {\\n  // your code here\\n}\\n", "def f(a):\\n    # your code here\\n    pass\\n").\n- tests: 3-5 cases; args is a JSON array of arguments, expected is the JSON return value. Include an edge case.\n- keyPoints: 3-5 items (approach, time complexity, edge cases).\nReturn {"challenges":[{topic,difficulty,prompt,language,functionName,starterCode,tests:[{args,expected}],keyPoints}]}`,
     CodingSchema,
     6000,

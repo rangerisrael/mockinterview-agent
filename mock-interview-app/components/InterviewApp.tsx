@@ -44,6 +44,34 @@ import {
   type ShareTarget,
 } from "@/lib/share";
 import { formatCode } from "@/lib/accessCode";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import {
+  ArrowRight,
+  Check,
+  ChevronDown,
+  CloudUpload,
+  CodeXml,
+  Eye,
+  EyeOff,
+  FileText,
+  HistoryIcon,
+  KeyRound,
+  MessageCircle,
+  MessagesSquare,
+  Minus,
+  Network,
+  Plus,
+  RotateCcw,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { CheckBox, RadioDot, choiceCard } from "@/components/ui/choice";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { Hero, SAMPLE_RESUME, SessionPreview } from "./Landing";
 import { DEFAULT_PER_SKILL, MAX_PER_SKILL, MAX_QUESTIONS, questionTotal, usesSkillPlan } from "@/lib/plan";
 import {
   canSpeak,
@@ -134,24 +162,6 @@ function Inline({ text }: { text: string }) {
 /* ---------- Privacy: resume details are blurred until the user reveals them ---------- */
 const PrivacyContext = createContext<{ shown: boolean; toggle: () => void }>({ shown: false, toggle: () => {} });
 
-function EyeIcon({ open }: { open: boolean }) {
-  return (
-    <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {open ? (
-        <>
-          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
-          <circle cx="12" cy="12" r="3" />
-        </>
-      ) : (
-        <>
-          <path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-6.5 0-10-7-10-7a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22" />
-          <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
-        </>
-      )}
-    </svg>
-  );
-}
-
 /** Blurs its content while resume details are hidden. Content is also hidden from screen readers. */
 function Private({
   children,
@@ -185,9 +195,9 @@ function PrivacyToggle({ compact = false }: { compact?: boolean }) {
       onClick={toggle}
       aria-pressed={shown}
       title={shown ? "Hide resume details" : "Show resume details"}
-      className={compact ? "btn-secondary px-3!" : "btn-secondary min-h-9! px-3! text-xs"}
+      className={compact ? "btn-secondary min-w-11 px-3!" : "btn-secondary min-h-9! px-3! text-xs"}
     >
-      <EyeIcon open={!shown} />
+      {shown ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
       <span className={compact ? "sr-only sm:not-sr-only" : ""}>{shown ? "Hide resume" : "Show resume"}</span>
     </button>
   );
@@ -304,37 +314,66 @@ export default function InterviewApp() {
     }
   }
 
+  /** Which view is on screen; drives the main width and the step transition. */
+  const view = shared ? "shared" : historyOpen ? (viewing ? "past" : "history") : step;
+  const viewKey = shared ? `shared:${shared.kind === "short" ? shared.id : shared.data.slice(0, 64)}` : viewing ? `past:${viewing.id}` : view;
+
   return (
     <PrivacyContext.Provider value={{ shown: showPrivate, toggle: () => setShowPrivate((v) => !v) }}>
     <div className="flex min-h-dvh flex-col">
-      <header className="border-b border-border bg-surface/80 backdrop-blur print:hidden">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-control bg-brand text-on-brand" aria-hidden="true">
-              <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
+      <header className="sticky top-0 z-40 border-b border-border/80 bg-bg/85 backdrop-blur-md supports-[backdrop-filter]:bg-bg/70 print:hidden">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-brand text-on-brand shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_1px_2px_rgb(0_0_0/0.12)]"
+              aria-hidden="true"
+            >
+              <MessagesSquare className="size-[18px]" strokeWidth={2.25} />
             </span>
-            <span className="hidden text-base font-bold tracking-tight min-[420px]:inline sm:text-lg">Mock Interview</span>
+            <span className="hidden font-display text-[17px] font-semibold tracking-tight min-[420px]:inline sm:text-lg">Mock Interview</span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <AISettingsButton />
             <HistoryButton open={historyOpen} onClick={() => (historyOpen ? closeHistory() : (setViewing(null), setHistoryOpen(true)))} />
             <PrivacyToggle compact />
             {step !== "upload" && !historyOpen && !shared && (
-              <button className="btn-secondary px-3! sm:px-4!" onClick={reset} title="Start over">
-                <svg viewBox="0 0 24 24" className="size-4 sm:hidden" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                  <path d="M3 3v5h5" />
-                </svg>
-                <span className="sr-only sm:not-sr-only">Start over</span>
-              </button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button className="btn-secondary min-w-11 px-3! sm:px-4!" onClick={reset}>
+                    <RotateCcw className="size-4 sm:hidden" aria-hidden="true" />
+                    <span className="sr-only sm:not-sr-only">Start over</span>
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent sideOffset={6}>Start over with a new resume</TooltipContent>
+              </Tooltip>
             )}
           </div>
         </div>
       </header>
 
-      <main id="main" className="mx-auto w-full max-w-3xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
+      <main
+        id="main"
+        className={cn(
+          "mx-auto w-full flex-1 px-4 py-6 transition-[max-width] duration-300 ease-out sm:px-6 sm:py-10",
+          view === "upload" || view === "setup" || (view === "session" && options.interviewer !== "off") ? "max-w-6xl" : "max-w-3xl",
+        )}
+      >
+        {!shared && !historyOpen && <Stepper current={step} />}
+
+        {!shared && !historyOpen && error && (
+          <p role="alert" className="mb-4 rounded-control border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
+            {error}
+          </p>
+        )}
+
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={viewKey}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4, transition: { duration: 0.15, ease: "easeIn" } }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+          >
         {shared ? (
           <SharedView key={shared.kind === "short" ? shared.id : shared.data.slice(0, 64)} target={shared} onLeave={leaveShared} />
         ) : historyOpen ? (
@@ -345,14 +384,6 @@ export default function InterviewApp() {
           )
         ) : (
         <>
-        <Stepper current={step} />
-
-        {error && (
-          <p role="alert" className="mb-4 rounded-control border border-danger/30 bg-danger/10 p-3 text-sm text-danger">
-            {error}
-          </p>
-        )}
-
         {step === "upload" && <UploadStep busy={busy} onSubmit={handleUpload} />}
         {step === "setup" && profile && (
           <SetupStep profile={profile} options={options} setOptions={setOptions} busy={busy} onStart={startSession} />
@@ -403,9 +434,11 @@ export default function InterviewApp() {
         )}
         </>
         )}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
-      <footer className="px-4 py-6 text-center text-xs text-muted print:hidden">
+      <footer className="px-4 py-6 text-center text-xs text-muted-foreground print:hidden">
         Your resume is processed only to generate questions and is not stored. Finished reports are kept in this browser only.
       </footer>
     </div>
@@ -416,22 +449,44 @@ export default function InterviewApp() {
 function Stepper({ current }: { current: Step }) {
   const idx = STEPS.findIndex((s) => s.id === current);
   return (
-    <nav aria-label="Progress" className="mb-6 print:hidden">
-      <ol className="flex items-center gap-2">
+    <nav aria-label="Progress" className="mb-6 print:hidden sm:mb-8">
+      <ol className="flex items-center gap-1.5 sm:gap-2">
         {STEPS.map((s, n) => {
           const done = n < idx;
           const active = n === idx;
           return (
-            <li key={s.id} className="flex flex-1 items-center gap-2" aria-current={active ? "step" : undefined}>
+            <li key={s.id} className={cn("flex items-center gap-1.5 sm:gap-2", n < STEPS.length - 1 && "flex-1")} aria-current={active ? "step" : undefined}>
               <span
-                className={`grid size-7 shrink-0 place-items-center rounded-full text-xs font-semibold ${
-                  done ? "bg-success text-on-brand" : active ? "bg-brand text-on-brand" : "bg-surface-2 text-muted"
-                }`}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-2 rounded-full border p-1 transition-colors duration-200 sm:pr-3.5",
+                  active
+                    ? "border-brand/30 bg-brand-soft text-fg shadow-xs"
+                    : done
+                      ? "border-border bg-surface text-fg"
+                      : "border-border bg-transparent text-muted-foreground",
+                )}
               >
-                {done ? "✓" : n + 1}
+                <span
+                  className={cn(
+                    "grid size-7 place-items-center rounded-full font-mono text-[11px] font-semibold tabular-nums",
+                    active ? "bg-brand text-on-brand" : done ? "bg-success text-on-brand" : "bg-surface-2 text-muted-foreground",
+                  )}
+                >
+                  {done ? <Check className="size-3.5" strokeWidth={3} aria-hidden="true" /> : String(n + 1).padStart(2, "0")}
+                  {done && <span className="sr-only">Done: </span>}
+                </span>
+                <span className={cn("hidden text-sm sm:inline", active ? "font-semibold" : "font-medium")}>{s.label}</span>
               </span>
-              <span className={`hidden text-sm sm:inline ${active ? "font-semibold" : "text-muted"}`}>{s.label}</span>
-              {n < STEPS.length - 1 && <span className={`h-0.5 flex-1 rounded ${done ? "bg-success" : "bg-border"}`} aria-hidden="true" />}
+              {n < STEPS.length - 1 && (
+                <span className="relative h-0.5 flex-1 overflow-hidden rounded-full bg-border" aria-hidden="true">
+                  <span
+                    className={cn(
+                      "absolute inset-y-0 left-0 bg-success transition-[width] duration-300 ease-out",
+                      done ? "w-full" : "w-0",
+                    )}
+                  />
+                </span>
+              )}
             </li>
           );
         })}
@@ -453,6 +508,7 @@ function UploadStep({ busy, onSubmit }: { busy: boolean; onSubmit: (f: FormData)
   const [fileError, setFileError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const ai = useAISettings();
+  const ready = !!file || text.trim().length >= 50;
 
   function accept(f: File | null | undefined) {
     setFileError("");
@@ -462,124 +518,204 @@ function UploadStep({ busy, onSubmit }: { busy: boolean; onSubmit: (f: FormData)
     setFile(f);
   }
 
-  return (
-    <form
-      className="card space-y-5"
-      onSubmit={(e) => {
-        e.preventDefault();
-        const fd = new FormData();
-        if (file) fd.set("file", file);
-        fd.set("text", text);
-        onSubmit(fd);
-      }}
-    >
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Practice the interview before the real one</h1>
-        <p className="mt-2 text-muted">
-          Upload your resume and get technical and behavioral questions based on your own experience, with scored feedback.
-        </p>
-      </div>
+  /** "Try sample resume": sends the fictional sample as pasted text, through the same path as a real upload. */
+  function trySample() {
+    const fd = new FormData();
+    fd.set("text", SAMPLE_RESUME);
+    onSubmit(fd);
+  }
 
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDrag(true);
-        }}
-        onDragLeave={() => setDrag(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDrag(false);
-          accept(e.dataTransfer.files?.[0]);
-        }}
-        className={`rounded-card border-2 border-dashed p-6 text-center transition-colors sm:p-10 ${
-          drag ? "border-brand bg-brand/5" : "border-border"
-        }`}
-      >
-        {file ? (
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <span className="badge max-w-full truncate text-fg!">
-              📄 <Private label="File name hidden">{file.name}</Private>
-            </span>
-            <button
-              type="button"
-              className="min-h-11 px-2 text-sm font-medium text-brand underline underline-offset-2"
-              onClick={() => {
-                setFile(null);
-                if (inputRef.current) inputRef.current.value = "";
+  return (
+    <div className="grid gap-8 lg:grid-cols-12 lg:gap-12">
+      <div className="min-w-0 space-y-8 lg:col-span-7">
+        <Hero />
+
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, delay: 0.16, ease: "easeOut" }}>
+          <Card className="gap-0 overflow-hidden py-0 shadow-[var(--card-shadow)]">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const fd = new FormData();
+                if (file) fd.set("file", file);
+                fd.set("text", text);
+                onSubmit(fd);
               }}
             >
-              Remove
-            </button>
-          </div>
-        ) : (
-          <>
-            <p className="font-medium">Drag and drop your resume here</p>
-            <p className="mt-1 text-sm text-muted">PDF, DOCX or TXT, up to 5 MB</p>
-          </>
-        )}
-        <input
-          ref={inputRef}
-          id="resume-file"
-          type="file"
-          accept=".pdf,.docx,.txt"
-          className="peer sr-only"
-          onChange={(e) => accept(e.target.files?.[0])}
-        />
-        {!file && (
-          <label
-            htmlFor="resume-file"
-            className="btn-secondary mt-4 cursor-pointer peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--ring)]"
-          >
-            Browse files
-          </label>
-        )}
+              <div className="space-y-5 p-4 sm:p-6">
+                <motion.div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDrag(true);
+                  }}
+                  onDragLeave={() => setDrag(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDrag(false);
+                    accept(e.dataTransfer.files?.[0]);
+                  }}
+                  animate={{ scale: drag ? 1.015 : 1 }}
+                  whileHover={file ? undefined : { scale: 1.005 }}
+                  transition={{ duration: 0.18, ease: "easeOut" }}
+                  className={cn(
+                    "rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors duration-200 sm:px-8 sm:py-10",
+                    drag ? "border-brand bg-brand-soft" : "border-input/45 bg-surface-2/50 hover:border-brand/55 hover:bg-brand-soft/40",
+                  )}
+                >
+                  {file ? (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <span className="inline-flex min-h-11 max-w-full items-center gap-2.5 rounded-lg border border-border bg-surface px-3 text-sm font-medium shadow-xs">
+                        <FileText className="size-4 shrink-0 text-brand" aria-hidden="true" />
+                        <span className="min-w-0 truncate">
+                          <Private label="File name hidden">{file.name}</Private>
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-control px-3 text-sm font-medium text-brand transition-colors hover:bg-brand-soft"
+                        onClick={() => {
+                          setFile(null);
+                          if (inputRef.current) inputRef.current.value = "";
+                        }}
+                      >
+                        <X className="size-4" aria-hidden="true" />
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-brand-soft text-brand ring-1 ring-brand/10" aria-hidden="true">
+                        <CloudUpload className="size-6" />
+                      </span>
+                      <p className="mt-4 font-display text-lg font-semibold tracking-tight">Drag and drop your resume here</p>
+                      <p className="mt-1 text-sm text-muted-foreground">PDF, DOCX or TXT, up to 5 MB</p>
+                    </>
+                  )}
+                  <input
+                    ref={inputRef}
+                    id="resume-file"
+                    type="file"
+                    accept=".pdf,.docx,.txt"
+                    className="peer sr-only"
+                    onChange={(e) => accept(e.target.files?.[0])}
+                  />
+                  {!file && (
+                    <div className="mt-5 flex flex-col items-stretch justify-center gap-2 peer-focus-visible:[&>label]:outline-2 peer-focus-visible:[&>label]:outline-offset-2 peer-focus-visible:[&>label]:outline-ring min-[400px]:flex-row min-[400px]:items-center">
+                      <label htmlFor="resume-file" className={cn(buttonVariants({ variant: "outline" }), "h-11 cursor-pointer rounded-control px-5 font-semibold")}>
+                        Browse files
+                      </label>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="h-11 rounded-control px-4 font-semibold text-brand hover:bg-brand-soft hover:text-brand"
+                        disabled={busy}
+                        onClick={trySample}
+                      >
+                        <Sparkles aria-hidden="true" />
+                        Try sample resume
+                      </Button>
+                    </div>
+                  )}
+                </motion.div>
+                {fileError && (
+                  <p role="alert" className="text-sm text-danger">
+                    {fileError}
+                  </p>
+                )}
+
+                <details className="group rounded-xl border border-border transition-colors open:bg-surface-2/40">
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-4 py-2 text-sm font-medium text-brand [&::-webkit-details-marker]:hidden">
+                    Or paste your resume text instead
+                    <ChevronDown className="size-4 shrink-0 transition-transform duration-200 group-open:rotate-180" aria-hidden="true" />
+                  </summary>
+                  <div className="px-4 pb-4">
+                    <label htmlFor="resume-text" className="label mt-1">
+                      Resume text
+                    </label>
+                    <textarea
+                      id="resume-text"
+                      className="field h-36 resize-y"
+                      placeholder="Paste your resume here…"
+                      value={text}
+                      onChange={(e) => setText(e.target.value)}
+                    />
+                  </div>
+                </details>
+
+                {!ai?.key && (
+                  <div className="flex flex-col gap-3 rounded-xl border border-brand/20 bg-brand-soft p-4 text-sm sm:flex-row sm:items-center sm:gap-4">
+                    <span className="hidden size-9 shrink-0 place-items-center rounded-lg bg-surface text-brand shadow-xs sm:grid" aria-hidden="true">
+                      <KeyRound className="size-4" />
+                    </span>
+                    <p className="flex-1">
+                      <b>Add your own AI key</b> for questions tailored to your resume and detailed feedback.{" "}
+                      <span className="text-muted-foreground">Gemini and Groq have free tiers. Without a key, a built-in question bank is used.</span>
+                    </p>
+                    <button type="button" className="btn-secondary shrink-0" onClick={openAISettings}>
+                      Add AI key
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col-reverse gap-3 border-t border-border bg-surface-2/50 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                <p className="text-center text-sm text-muted-foreground sm:text-left">
+                  {ready ? (
+                    <span className="inline-flex items-center gap-1.5 font-medium text-fg">
+                      <Check className="size-4 text-success" aria-hidden="true" />
+                      Resume ready
+                    </span>
+                  ) : (
+                    "Upload or paste your resume to continue"
+                  )}
+                </p>
+                <Button type="submit" size="lg" className="h-11 w-full rounded-control px-5 font-semibold shadow-xs sm:w-auto" disabled={busy || !ready}>
+                  {busy ? (
+                    <>
+                      <Spinner /> Reading your resume…
+                    </>
+                  ) : (
+                    <>
+                      Continue to Setup
+                      <ArrowRight aria-hidden="true" />
+                    </>
+                  )}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </motion.div>
       </div>
-      {fileError && (
-        <p role="alert" className="text-sm text-danger">
-          {fileError}
-        </p>
-      )}
 
-      <details>
-        <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium text-brand">Or paste your resume text instead</summary>
-        <label htmlFor="resume-text" className="label mt-1">
-          Resume text
-        </label>
-        <textarea
-          id="resume-text"
-          className="field h-36"
-          placeholder="Paste your resume here…"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
-      </details>
-
-      {!ai?.key && (
-        <div className="flex flex-col gap-3 rounded-control border border-brand/30 bg-brand/5 p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
-          <p>
-            <b>Add your own AI key</b> for questions tailored to your resume and detailed feedback.{" "}
-            <span className="text-muted">Gemini and Groq have free tiers. Without a key, a built-in question bank is used.</span>
-          </p>
-          <button type="button" className="btn-secondary shrink-0" onClick={openAISettings}>
-            Add AI key
-          </button>
+      <div className="min-w-0 lg:col-span-5">
+        <div className="lg:sticky lg:top-24">
+          <SessionPreview />
         </div>
-      )}
-
-      <button className="btn-primary w-full sm:w-auto" disabled={busy || (!file && text.trim().length < 50)}>
-        {busy ? (
-          <>
-            <Spinner /> Reading your resume…
-          </>
-        ) : (
-          "Continue"
-        )}
-      </button>
-    </form>
+      </div>
+    </div>
   );
 }
 
 /* ---------- Setup ---------- */
+/** Shows or hides a block with a short height + fade (instant when the user prefers reduced motion). */
+function Reveal({ show, children }: { show: boolean; children: ReactNode }) {
+  const reduce = useReducedMotion();
+  return (
+    <AnimatePresence initial={false}>
+      {show && (
+        <motion.div
+          key="reveal"
+          initial={{ height: 0, opacity: 0, overflow: "hidden" }}
+          animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } }}
+          exit={{ height: 0, opacity: 0, overflow: "hidden" }}
+          transition={{ duration: reduce ? 0 : 0.22, ease: "easeOut" }}
+        >
+          {children}
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
 function Segmented<T extends string>({
   legend,
   value,
@@ -595,27 +731,28 @@ function Segmented<T extends string>({
     <fieldset>
       <legend className="label">{legend}</legend>
       <div className={`grid gap-2 ${options.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "sm:grid-cols-3"}`}>
-        {options.map((o) => (
-          <label
-            key={o.value}
-            className={`flex min-h-11 cursor-pointer flex-col justify-center rounded-control border px-3.5 py-2.5 text-sm transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--ring)] ${
-              value === o.value ? "border-brand bg-brand/10" : "border-border bg-surface hover:bg-surface-2"
-            }`}
-          >
-            <input type="radio" name={legend} className="sr-only" checked={value === o.value} onChange={() => onChange(o.value)} />
-            <span className="font-medium">{o.label}</span>
-            {o.hint && <span className="text-xs text-muted">{o.hint}</span>}
-          </label>
-        ))}
+        {options.map((o) => {
+          const on = value === o.value;
+          return (
+            <label key={o.value} className={choiceCard(on, "items-center")}>
+              <input type="radio" name={legend} className="sr-only" checked={on} onChange={() => onChange(o.value)} />
+              <RadioDot on={on} />
+              <span className="min-w-0">
+                <span className="block font-medium">{o.label}</span>
+                {o.hint && <span className="block text-xs text-muted-foreground">{o.hint}</span>}
+              </span>
+            </label>
+          );
+        })}
       </div>
     </fieldset>
   );
 }
 
-const KINDS: { value: QuestionKind; label: string; hint: string; icon: string }[] = [
-  { value: "technical", label: "Technical", hint: "Concepts, scenarios, system design", icon: "⚙️" },
-  { value: "behavioral", label: "Behavioral", hint: "STAR stories about your experience", icon: "💬" },
-  { value: "coding", label: "Coding", hint: "Write code and run tests", icon: "⌨️" },
+const KINDS: { value: QuestionKind; label: string; hint: string; icon: typeof Network }[] = [
+  { value: "technical", label: "Technical", hint: "Concepts, scenarios, system design", icon: Network },
+  { value: "behavioral", label: "Behavioral", hint: "STAR stories about your experience", icon: MessageCircle },
+  { value: "coding", label: "Coding", hint: "Write code and run tests", icon: CodeXml },
 ];
 
 function KindPicker({ value, onChange }: { value: QuestionKind[]; onChange: (v: QuestionKind[]) => void }) {
@@ -628,29 +765,27 @@ function KindPicker({ value, onChange }: { value: QuestionKind[]; onChange: (v: 
       <div className="grid gap-2 sm:grid-cols-3">
         {KINDS.map((k) => {
           const on = value.includes(k.value);
+          const Icon = k.icon;
           return (
-            <label
-              key={k.value}
-              className={`relative flex min-h-11 cursor-pointer items-start gap-3 rounded-control border px-3.5 py-3 text-sm transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-[var(--ring)] ${
-                on ? "border-brand bg-brand/10" : "border-border bg-surface hover:bg-surface-2"
-              }`}
-            >
+            <label key={k.value} className={choiceCard(on, "items-start sm:flex-col sm:gap-2.5 sm:p-4")}>
               <input type="checkbox" className="sr-only" checked={on} onChange={() => toggle(k.value)} />
-              <span
-                aria-hidden="true"
-                className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border text-xs font-bold ${
-                  on ? "border-brand bg-brand text-on-brand" : "border-border bg-surface"
-                }`}
-              >
-                {on ? "✓" : ""}
-              </span>
-              <span>
-                <span className="block font-medium">
-                  <span aria-hidden="true">{k.icon} </span>
-                  {k.label}
+              <span className="flex shrink-0 items-center justify-between sm:w-full">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "grid size-9 place-items-center rounded-lg transition-colors duration-150",
+                    on ? "bg-brand text-on-brand" : "bg-surface-2 text-muted-foreground",
+                  )}
+                >
+                  <Icon className="size-[18px]" />
                 </span>
-                <span className="text-xs text-muted">{k.hint}</span>
+                <CheckBox on={on} className="hidden sm:grid" />
               </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">{k.label}</span>
+                <span className="block text-xs text-muted-foreground">{k.hint}</span>
+              </span>
+              <CheckBox on={on} className="mt-0.5 sm:hidden" />
             </label>
           );
         })}
@@ -664,11 +799,19 @@ function KindPicker({ value, onChange }: { value: QuestionKind[]; onChange: (v: 
   );
 }
 
+const chip = (on: boolean) =>
+  cn(
+    "inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 text-sm transition-colors duration-150 pointer-fine:min-h-9",
+    on ? "border-brand/40 bg-brand-soft font-medium text-brand" : "border-border bg-surface text-fg hover:border-fg/25 hover:bg-surface-2",
+  );
+
 function FocusPicker({ skills, value, onChange }: { skills: string[]; value: string[]; onChange: (v: string[]) => void }) {
   const [custom, setCustom] = useState("");
   const [showAll, setShowAll] = useState(false);
   const all = [...skills, ...value.filter((v) => !skills.includes(v))];
-  const visible = showAll ? all : all.slice(0, 14);
+  // Selected skills (including ones the user just added) are never hidden behind "+N more".
+  const visible = showAll ? all : all.filter((s, i) => i < 14 || value.includes(s));
+  const hidden = all.length - visible.length;
   const toggle = (s: string) => onChange(value.includes(s) ? value.filter((x) => x !== s) : [...value, s]);
   const add = () => {
     const s = custom.trim();
@@ -686,32 +829,42 @@ function FocusPicker({ skills, value, onChange }: { skills: string[]; value: str
           type="button"
           aria-pressed={value.length === 0}
           onClick={() => onChange([])}
-          className={`min-h-9 rounded-full border px-3.5 text-sm font-medium transition-colors ${
-            value.length === 0 ? "border-brand bg-brand text-on-brand" : "border-border bg-surface hover:bg-surface-2"
-          }`}
+          className={cn(
+            "inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors duration-150 pointer-fine:min-h-9",
+            value.length === 0 ? "border-brand bg-brand text-on-brand" : "border-border bg-surface hover:bg-surface-2",
+          )}
         >
+          {value.length === 0 && <Check className="size-3.5" strokeWidth={3} aria-hidden="true" />}
           All skills
         </button>
-        {visible.map((s) => {
-          const on = value.includes(s);
-          return (
-            <button
-              key={s}
-              type="button"
-              aria-pressed={on}
-              onClick={() => toggle(s)}
-              className={`min-h-9 rounded-full border px-3.5 text-sm transition-colors ${
-                on ? "border-brand bg-brand/10 font-medium text-brand" : "border-border bg-surface hover:bg-surface-2"
-              }`}
-            >
-              {on && <span aria-hidden="true">✓ </span>}
-              {s}
-            </button>
-          );
-        })}
-        {all.length > 14 && (
-          <button type="button" onClick={() => setShowAll(!showAll)} className="min-h-9 px-2 text-sm font-medium text-brand">
-            {showAll ? "Show less" : `+${all.length - 14} more`}
+        <AnimatePresence initial={false}>
+          {visible.map((s) => {
+            const on = value.includes(s);
+            return (
+              <motion.button
+                key={s}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggle(s)}
+                className={chip(on)}
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.12 } }}
+                transition={{ duration: 0.18, ease: "easeOut" }}
+              >
+                {on && <Check className="size-3.5" strokeWidth={3} aria-hidden="true" />}
+                {s}
+              </motion.button>
+            );
+          })}
+        </AnimatePresence>
+        {(showAll ? all.length > 14 : hidden > 0) && (
+          <button
+            type="button"
+            onClick={() => setShowAll(!showAll)}
+            className="inline-flex min-h-11 items-center rounded-full border border-dashed border-input/60 px-3.5 text-sm font-medium text-brand transition-colors hover:bg-brand-soft pointer-fine:min-h-9"
+          >
+            {showAll ? "Show less" : `+${hidden} more`}
           </button>
         )}
       </div>
@@ -722,6 +875,7 @@ function FocusPicker({ skills, value, onChange }: { skills: string[]; value: str
         <input
           id="custom-skill"
           className="field"
+          autoComplete="off"
           placeholder="Add another, e.g. Python, Go, SQL"
           value={custom}
           onChange={(e) => setCustom(e.target.value)}
@@ -732,7 +886,8 @@ function FocusPicker({ skills, value, onChange }: { skills: string[]; value: str
             }
           }}
         />
-        <button type="button" className="btn-secondary shrink-0" onClick={add} disabled={!custom.trim()}>
+        <button type="button" className="btn-secondary shrink-0 px-4!" onClick={add} disabled={!custom.trim()}>
+          <Plus className="size-4" aria-hidden="true" />
           Add
         </button>
       </div>
@@ -743,6 +898,21 @@ function FocusPicker({ skills, value, onChange }: { skills: string[]; value: str
 /** Must stay within MAX_QUESTIONS (lib/plan.ts). */
 const QUESTION_COUNTS = [3, 5, 8, 10, 15, 20, 25, 30, 40, 50];
 
+const TIMERS = [
+  { value: 0, label: "Off" },
+  { value: 30, label: "30 seconds" },
+  { value: 60, label: "1 minute" },
+  { value: 120, label: "2 minutes" },
+  { value: 180, label: "3 minutes" },
+  { value: 300, label: "5 minutes" },
+];
+
+const LEVELS: { value: Level; label: string; hint: string }[] = [
+  { value: "junior", label: "Junior", hint: "0-2 years" },
+  { value: "mid", label: "Mid", hint: "2-5 years" },
+  { value: "senior", label: "Senior", hint: "5+ years" },
+];
+
 /** Per-skill mode: a − / + counter for each focus skill, plus behavioral, with a live total. */
 function SkillCounts({ options, setOptions }: { options: SetupOptions; setOptions: (o: SetupOptions) => void }) {
   const total = questionTotal(options);
@@ -750,32 +920,39 @@ function SkillCounts({ options, setOptions }: { options: SetupOptions; setOption
   const setCount = (skill: string | null, n: number) =>
     setOptions(skill === null ? { ...options, behavioralCount: n } : { ...options, skillCounts: { ...options.skillCounts, [skill]: n } });
   const rows: (string | null)[] = [...options.focusSkills, ...(options.kinds.includes("behavioral") ? [null] : [])];
-  const step = "grid size-10 shrink-0 place-items-center rounded-control border border-border bg-surface text-lg font-semibold hover:bg-surface-2 disabled:opacity-40 disabled:hover:bg-surface";
+  const stepBtn =
+    "grid size-11 shrink-0 place-items-center text-fg transition-colors hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent pointer-fine:size-9";
   return (
     <fieldset>
       <legend className="label">Questions per skill</legend>
-      <ul className="divide-y divide-border rounded-control border border-border">
+      <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
         {rows.map((skill) => {
           const n = countOf(skill);
           const name = skill ?? "Behavioral";
           return (
-            <li key={name} className="flex items-center gap-3 px-3 py-2">
-              <span className={`min-w-0 flex-1 truncate text-sm ${n ? "font-medium" : "text-muted line-through"}`}>{name}</span>
-              <button type="button" className={step} aria-label={`Fewer ${name} questions`} disabled={n <= 0} onClick={() => setCount(skill, n - 1)}>
-                −
-              </button>
-              <output className="w-7 text-center text-sm font-semibold tabular-nums" aria-live="polite" aria-label={`${name} questions`}>
-                {n}
-              </output>
-              <button
-                type="button"
-                className={step}
-                aria-label={`More ${name} questions`}
-                disabled={n >= MAX_PER_SKILL || total >= MAX_QUESTIONS}
-                onClick={() => setCount(skill, n + 1)}
-              >
-                +
-              </button>
+            <li key={name} className="flex items-center gap-3 py-1.5 pr-1.5 pl-3.5">
+              <span className={`min-w-0 flex-1 truncate text-sm ${n ? "font-medium" : "text-muted-foreground line-through"}`}>{name}</span>
+              <span className="inline-flex items-center overflow-hidden rounded-control border border-border bg-surface">
+                <button type="button" className={stepBtn} aria-label={`Fewer ${name} questions`} disabled={n <= 0} onClick={() => setCount(skill, n - 1)}>
+                  <Minus className="size-4" aria-hidden="true" />
+                </button>
+                <output
+                  className="grid h-11 w-9 place-items-center border-x border-border text-sm font-semibold tabular-nums pointer-fine:h-9"
+                  aria-live="polite"
+                  aria-label={`${name} questions`}
+                >
+                  {n}
+                </output>
+                <button
+                  type="button"
+                  className={stepBtn}
+                  aria-label={`More ${name} questions`}
+                  disabled={n >= MAX_PER_SKILL || total >= MAX_QUESTIONS}
+                  onClick={() => setCount(skill, n + 1)}
+                >
+                  <Plus className="size-4" aria-hidden="true" />
+                </button>
+              </span>
             </li>
           );
         })}
@@ -784,6 +961,69 @@ function SkillCounts({ options, setOptions }: { options: SetupOptions; setOption
         Total: <b className="text-fg">{total}</b> question{total === 1 ? "" : "s"} (up to {MAX_PER_SKILL} per skill, {MAX_QUESTIONS} in all). Set a skill to 0 to skip it.
       </p>
     </fieldset>
+  );
+}
+
+/** One titled, numbered group of setup controls. */
+function SetupSection({ n, id, title, description, children }: { n: number; id: string; title: string; description: string; children: ReactNode }) {
+  return (
+    <motion.section
+      aria-labelledby={`${id}-title`}
+      className="card space-y-5"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, ease: "easeOut" }}
+    >
+      <header className="flex items-start gap-3">
+        <span
+          className="grid size-8 shrink-0 place-items-center rounded-lg bg-brand-soft font-mono text-xs font-semibold text-brand tabular-nums"
+          aria-hidden="true"
+        >
+          {String(n).padStart(2, "0")}
+        </span>
+        <div className="min-w-0">
+          <h2 id={`${id}-title`} className="font-display text-lg leading-tight font-semibold tracking-tight">
+            {title}
+          </h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>
+        </div>
+      </header>
+      {children}
+    </motion.section>
+  );
+}
+
+/** The analyzed resume: name, headline and detected skills, blurred until revealed. */
+function ResumeSummary({ profile, className }: { profile: Profile; className?: string }) {
+  return (
+    <section className={className} aria-label="Your profile">
+      <div className="flex items-center justify-between gap-3">
+        <p className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <FileText className="size-3.5 text-brand" aria-hidden="true" />
+          Resume analyzed
+        </p>
+        <PrivacyToggle />
+      </div>
+      <p className="mt-2 font-display text-xl leading-tight font-semibold tracking-tight">
+        <Private label="Name hidden">{profile.name}</Private>
+      </p>
+      <p className="text-sm text-muted-foreground">
+        <Private label="Headline hidden">
+          {profile.headline}
+          {profile.yearsExperience ? ` · ${profile.yearsExperience}+ years` : ""}
+        </Private>
+      </p>
+      <Private label="Skills hidden" className="mt-3" block>
+        <ul className="flex flex-wrap gap-1.5" aria-label="Detected skills">
+          {profile.skills.slice(0, 20).map((s) => (
+            <li key={s} className="badge border-brand/15 bg-brand-soft! text-brand!">
+              {s}
+            </li>
+          ))}
+          {profile.skills.length > 20 && <li className="badge">+{profile.skills.length - 20} more</li>}
+        </ul>
+      </Private>
+    </section>
   );
 }
 
@@ -811,186 +1051,232 @@ function SetupStep(props: {
           : "Without your own AI key, the offline bank has about 20 questions, so you may get fewer."}
       </p>
     ) : null;
+
+  const disabled = busy || !options.role.trim() || options.kinds.length === 0 || total === 0;
+  // Rough length: the timer per question (2 minutes when off); coding challenges get 3× that.
+  const per = options.timePerQuestion || 120;
+  const minutes = Math.max(1, Math.round((questionTotal(options) * per + (has("coding") ? options.codingCount * per * 3 : 0)) / 60));
+  const itemsText = (
+    <>
+      {total} item{total === 1 ? "" : "s"}
+      {options.timePerQuestion > 0 && " · timed"}
+    </>
+  );
+  const startLabel = busy ? (
+    <>
+      <Spinner /> Preparing your questions…
+    </>
+  ) : (
+    <>
+      Start interview
+      <ArrowRight aria-hidden="true" />
+    </>
+  );
+
+  const sections = ["role", "mix", ...(needsFocus ? ["skills"] : []), "settings", "interviewer"];
+  const num = (id: string) => sections.indexOf(id) + 1;
+
+  const summary: { label: string; value: ReactNode }[] = [
+    { label: "Role", value: options.role.trim() || "—" },
+    { label: "Level", value: LEVELS.find((l) => l.value === options.level)?.label },
+    ...(hasQuestions ? [{ label: "Questions", value: questionTotal(options) }] : []),
+    ...(has("coding") ? [{ label: "Coding exercises", value: options.codingCount }] : []),
+    ...(needsFocus ? [{ label: "Focus", value: options.focusSkills.length ? `${options.focusSkills.length} skill${options.focusSkills.length > 1 ? "s" : ""}` : "All skills" }] : []),
+    { label: "Timer", value: TIMERS.find((t) => t.value === options.timePerQuestion)?.label ?? `${options.timePerQuestion}s` },
+    { label: "Interviewer", value: options.interviewer === "off" ? "Off" : avatarById(options.interviewer).name },
+    { label: "Estimated time", value: total ? `~${minutes} min` : "—" },
+  ];
+
   return (
-    <div className="space-y-5">
-      <section className="card" aria-label="Your profile">
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted">Resume analyzed</p>
-          <PrivacyToggle />
-        </div>
-        <h1 className="mt-1 text-xl font-bold">
-          <Private label="Name hidden">{profile.name}</Private>
-        </h1>
-        <p className="text-sm text-muted">
-          <Private label="Headline hidden">
-            {profile.headline}
-            {profile.yearsExperience ? ` · ${profile.yearsExperience}+ years` : ""}
-          </Private>
-        </p>
-        <Private label="Skills hidden" className="mt-3" block>
-          <ul className="flex flex-wrap gap-2" aria-label="Detected skills">
-            {profile.skills.slice(0, 20).map((s) => (
-              <li key={s} className="badge bg-brand/10! text-brand!">
-                {s}
-              </li>
-            ))}
-            {profile.skills.length > 20 && <li className="badge">+{profile.skills.length - 20} more</li>}
-          </ul>
-        </Private>
-      </section>
-
-      <form
-        className="card space-y-5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          onStart();
-        }}
-      >
-        <h2 className="text-lg font-semibold">Set up your interview</h2>
-
-        <div>
-          <label htmlFor="role" className="label">
-            Target role
-          </label>
-          <input id="role" className="field" value={options.role} onChange={(e) => set("role", e.target.value)} required />
+    <form
+      className="grid gap-6 lg:grid-cols-12 lg:gap-8"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onStart();
+      }}
+    >
+      <div className="min-w-0 space-y-4 lg:col-span-7 xl:col-span-8">
+        <div className="pb-1">
+          <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.02em] sm:text-4xl">Set up your interview</h1>
         </div>
 
-        <Segmented<Level>
-          legend="Level"
-          value={options.level}
-          onChange={(v) => set("level", v)}
-          options={[
-            { value: "junior", label: "Junior", hint: "0-2 years" },
-            { value: "mid", label: "Mid", hint: "2-5 years" },
-            { value: "senior", label: "Senior", hint: "5+ years" },
-          ]}
-        />
+        <ResumeSummary profile={profile} className="card lg:hidden" />
 
-        <KindPicker value={options.kinds} onChange={(v) => set("kinds", v)} />
-
-        {hasQuestions && (
-          <Segmented<Mode>
-            legend="Answer format"
-            value={options.mode}
-            onChange={(v) => set("mode", v)}
-            options={[
-              { value: "both", label: "Mixed", hint: "Written + multiple choice" },
-              { value: "interview", label: "Written", hint: "Explain in your words" },
-              { value: "quiz", label: "Multiple choice", hint: "Quick quiz" },
-            ]}
-          />
-        )}
-
-        {needsFocus && <FocusPicker skills={profile.skills} value={options.focusSkills} onChange={(v) => set("focusSkills", v)} />}
-
-        {canPlan && (
-          <label className="flex cursor-pointer items-start gap-3 rounded-control border border-border p-3 hover:bg-surface-2">
-            <input
-              type="checkbox"
-              className="mt-0.5 size-4 shrink-0 accent-brand"
-              checked={options.perSkill}
-              onChange={(e) => set("perSkill", e.target.checked)}
-            />
-            <span className="text-sm">
-              <span className="font-medium">Set a count for each skill</span>
-              <span className="block text-xs text-muted">For example 10 React and 3 TypeScript. Your report then shows a score for each skill.</span>
-            </span>
-          </label>
-        )}
-
-        {planOn && (
+        <SetupSection n={num("role")} id="setup-role" title="Role & level" description="The job and seniority you're preparing for.">
           <div>
-            <SkillCounts options={options} setOptions={setOptions} />
-            {bigSetHint}
-          </div>
-        )}
-
-        <div className="grid gap-5 sm:grid-cols-2">
-          {hasQuestions && !planOn && (
-            <div>
-              <label htmlFor="count" className="label">
-                {has("technical") && has("behavioral") ? "Technical + behavioral questions" : has("technical") ? "Technical questions" : "Behavioral questions"}
-              </label>
-              <select id="count" className="field" value={options.count} onChange={(e) => set("count", Number(e.target.value))}>
-                {QUESTION_COUNTS.map((n) => (
-                  <option key={n} value={n}>
-                    {n} questions
-                  </option>
-                ))}
-              </select>
-              {bigSetHint}
-            </div>
-          )}
-          {has("coding") && (
-            <div>
-              <label htmlFor="coding-count" className="label">
-                Coding exercises
-              </label>
-              <select id="coding-count" className="field" value={options.codingCount} onChange={(e) => set("codingCount", Number(e.target.value))}>
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <option key={n} value={n}>
-                    {n} exercise{n > 1 ? "s" : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          <div>
-            <label htmlFor="timer" className="label">
-              Timer per question
+            <label htmlFor="role" className="label">
+              Target role
             </label>
-            <select id="timer" className="field" value={options.timePerQuestion} onChange={(e) => set("timePerQuestion", Number(e.target.value))}>
-              <option value={0}>Off</option>
-              <option value={30}>30 seconds</option>
-              <option value={60}>1 minute</option>
-              <option value={120}>2 minutes</option>
-              <option value={180}>3 minutes</option>
-              <option value={300}>5 minutes</option>
-            </select>
-            <span className="hint">When time runs out, your answer is submitted automatically. Coding challenges get 3× this time.</span>
+            <input id="role" className="field" value={options.role} onChange={(e) => set("role", e.target.value)} required />
           </div>
-        </div>
+          <Segmented<Level> legend="Level" value={options.level} onChange={(v) => set("level", v)} options={LEVELS} />
+        </SetupSection>
 
-        <InterviewerPicker
-          value={options.interviewer}
-          voiceURI={options.voiceURI}
-          rate={options.speechRate}
-          onChange={(v) => setOptions({ ...options, ...v })}
-        />
+        <SetupSection n={num("mix")} id="setup-mix" title="Question mix" description="The kinds of questions, and how you answer them.">
+          <KindPicker value={options.kinds} onChange={(v) => set("kinds", v)} />
+          <Reveal show={hasQuestions}>
+            <Segmented<Mode>
+              legend="Answer format"
+              value={options.mode}
+              onChange={(v) => set("mode", v)}
+              options={[
+                { value: "both", label: "Mixed", hint: "Written + multiple choice" },
+                { value: "interview", label: "Written", hint: "Explain in your words" },
+                { value: "quiz", label: "Multiple choice", hint: "Quick quiz" },
+              ]}
+            />
+          </Reveal>
+        </SetupSection>
 
-        <details>
-          <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium text-brand">Add a job description (optional)</summary>
-          <label htmlFor="jd" className="label mt-1">
-            Job description
-          </label>
-          <textarea
-            id="jd"
-            className="field h-32"
-            placeholder="Paste the job posting to tailor questions…"
-            value={options.jobDescription}
-            onChange={(e) => set("jobDescription", e.target.value)}
-          />
-        </details>
+        {needsFocus && (
+          <SetupSection n={num("skills")} id="setup-skills" title="Skills focus" description="Aim technical and coding questions at specific skills.">
+            <FocusPicker skills={profile.skills} value={options.focusSkills} onChange={(v) => set("focusSkills", v)} />
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
-          <button className="btn-primary w-full sm:w-auto" disabled={busy || !options.role.trim() || options.kinds.length === 0 || total === 0}>
-            {busy ? (
-              <>
-                <Spinner /> Preparing your questions…
-              </>
-            ) : (
-              "Start interview"
+            <Reveal show={canPlan}>
+              <label className={choiceCard(options.perSkill, "items-start")}>
+                <input type="checkbox" className="sr-only" checked={options.perSkill} onChange={(e) => set("perSkill", e.target.checked)} />
+                <CheckBox on={options.perSkill} className="mt-0.5" />
+                <span className="text-sm">
+                  <span className="font-medium">Set a count for each skill</span>
+                  <span className="block text-xs text-muted-foreground">For example 10 React and 3 TypeScript. Your report then shows a score for each skill.</span>
+                </span>
+              </label>
+            </Reveal>
+
+            <Reveal show={planOn}>
+              <div>
+                <SkillCounts options={options} setOptions={setOptions} />
+                {bigSetHint}
+              </div>
+            </Reveal>
+          </SetupSection>
+        )}
+
+        <SetupSection n={num("settings")} id="setup-settings" title="Interview settings" description="Length, timing and extra context.">
+          <div className="grid gap-5 sm:grid-cols-2">
+            {hasQuestions && !planOn && (
+              <div>
+                <label htmlFor="count" className="label">
+                  {has("technical") && has("behavioral") ? "Technical + behavioral questions" : has("technical") ? "Technical questions" : "Behavioral questions"}
+                </label>
+                <NativeSelect id="count" value={options.count} onChange={(e) => set("count", Number(e.target.value))}>
+                  {QUESTION_COUNTS.map((n) => (
+                    <option key={n} value={n}>
+                      {n} questions
+                    </option>
+                  ))}
+                </NativeSelect>
+                {bigSetHint}
+              </div>
             )}
-          </button>
+            {has("coding") && (
+              <div>
+                <label htmlFor="coding-count" className="label">
+                  Coding exercises
+                </label>
+                <NativeSelect id="coding-count" value={options.codingCount} onChange={(e) => set("codingCount", Number(e.target.value))}>
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <option key={n} value={n}>
+                      {n} exercise{n > 1 ? "s" : ""}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </div>
+            )}
+            <div className="sm:col-span-2">
+              <label htmlFor="timer" className="label">
+                Timer per question
+              </label>
+              <NativeSelect
+                id="timer"
+                wrapperClassName="sm:max-w-[calc(50%-0.625rem)]"
+                value={options.timePerQuestion}
+                onChange={(e) => set("timePerQuestion", Number(e.target.value))}
+              >
+                {TIMERS.map((t) => (
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
+                ))}
+              </NativeSelect>
+              <span className="hint">When time runs out, your answer is submitted automatically. Coding challenges get 3× this time.</span>
+            </div>
+          </div>
+
+          <details className="group rounded-xl border border-border transition-colors open:bg-surface-2/40">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-4 py-2 text-sm font-medium text-brand [&::-webkit-details-marker]:hidden">
+              Add a job description (optional)
+              <ChevronDown className="size-4 shrink-0 transition-transform duration-200 group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="px-4 pb-4">
+              <label htmlFor="jd" className="label mt-1">
+                Job description
+              </label>
+              <textarea
+                id="jd"
+                className="field h-32 resize-y"
+                placeholder="Paste the job posting to tailor questions…"
+                value={options.jobDescription}
+                onChange={(e) => set("jobDescription", e.target.value)}
+              />
+            </div>
+          </details>
+        </SetupSection>
+
+        <SetupSection n={num("interviewer")} id="setup-interviewer" title="Talking interviewer" description="An optional avatar that reads each question aloud.">
+          <InterviewerPicker
+            value={options.interviewer}
+            voiceURI={options.voiceURI}
+            rate={options.speechRate}
+            onChange={(v) => setOptions({ ...options, ...v })}
+            hideLegend
+          />
+        </SetupSection>
+
+        {/* Mobile and tablet: the start button stays in reach at the bottom of the screen. */}
+        <div className="sticky bottom-0 z-30 -mx-4 flex items-center gap-3 border-t border-border bg-bg/90 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:-mx-6 sm:px-6 lg:hidden">
           {options.kinds.length > 0 && (
-            <p className="text-sm text-muted" aria-live="polite">
-              {total} item{total === 1 ? "" : "s"}
-              {options.timePerQuestion > 0 && " · timed"}
+            <p className="min-w-0 flex-1 text-sm leading-tight text-muted-foreground" aria-live="polite">
+              <span className="block font-medium text-fg">{itemsText}</span>
+              {total > 0 && <span className="text-xs">~{minutes} min</span>}
             </p>
           )}
+          <Button type="submit" size="lg" className="ml-auto h-11 rounded-control px-5 font-semibold shadow-xs" disabled={disabled}>
+            {startLabel}
+          </Button>
         </div>
-      </form>
-    </div>
+      </div>
+
+      {/* Desktop: resume, live summary and the start button, kept in view while the form scrolls. */}
+      <aside className="hidden lg:col-span-5 lg:block xl:col-span-4" aria-label="Interview summary">
+        <Card className="sticky top-24 max-h-[calc(100dvh-7.5rem)] gap-0 overflow-hidden py-0 shadow-[var(--card-shadow)]">
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <ResumeSummary profile={profile} className="border-b border-border p-5" />
+            <div className="p-5">
+              <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Your interview</h2>
+              <dl className="mt-3 space-y-2.5 text-sm">
+                {summary.map((r) => (
+                  <div key={r.label} className="flex items-baseline justify-between gap-4">
+                    <dt className="shrink-0 text-muted-foreground">{r.label}</dt>
+                    <dd className="min-w-0 truncate text-right font-medium tabular-nums">{r.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          </div>
+          <div className="space-y-2 border-t border-border bg-surface-2/50 p-5">
+            <Button type="submit" size="lg" className="h-11 w-full rounded-control font-semibold shadow-xs" disabled={disabled}>
+              {startLabel}
+            </Button>
+            {options.kinds.length > 0 && (
+              <p className="text-center text-sm text-muted-foreground" aria-live="polite">
+                {itemsText}
+              </p>
+            )}
+          </div>
+        </Card>
+      </aside>
+    </form>
   );
 }
 
@@ -1036,6 +1322,22 @@ function SessionStep({
   const [caption, setCaption] = useState("");
   const [cue, setCue] = useState<Cue>(null);
   const voiceOn = interviewer && !muted && canSpeak();
+  // The interview office opens with a short walk-in; questions and the timer wait until you're seated.
+  const [entered, setEntered] = useState(!interviewer);
+  const enteredRef = useRef(!interviewer);
+  function handleEntered() {
+    if (enteredRef.current) return;
+    enteredRef.current = true;
+    setEntered(true);
+    setStartedAt(Date.now());
+    setNow(Date.now());
+  }
+  // Safety net: never hold the interview if the 3D view can't load at all.
+  useEffect(() => {
+    if (entered) return;
+    const id = setTimeout(handleEntered, 15_000);
+    return () => clearTimeout(id);
+  }, [entered]);
 
   function say(text: string, opts: { restartTimer?: boolean; cue?: Cue; force?: boolean } = {}) {
     setCaption(text);
@@ -1062,13 +1364,13 @@ function SessionStep({
     say(intro + questionSpeech(q, i, questions.length), {
       // Re-reading after the answer was scored must not reset the finished timer.
       restartTimer: !evaluation,
-      cue: withIntro ? { kind: "greet", key: Date.now() } : null,
+      // No greeting cue here: the office scene greets you during the walk-in.
       force,
     });
   }
 
   useEffect(() => {
-    if (!interviewer) return;
+    if (!interviewer || !entered) return;
     // Deferred so the state updates in say() don't run synchronously inside the effect.
     const id = setTimeout(() => askQuestion(i === 0), 150);
     return () => {
@@ -1077,7 +1379,7 @@ function SessionStep({
       setSpeaking(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [i, interviewer]);
+  }, [i, interviewer, entered]);
 
   function toggleMute() {
     if (!muted) {
@@ -1096,7 +1398,7 @@ function SessionStep({
 
   // Coding challenges get three times the configured time; paused while the question is read.
   const limit = isCoding ? options.timePerQuestion * 3 : options.timePerQuestion;
-  const timerPaused = speaking && voiceOn;
+  const timerPaused = (speaking && voiceOn) || !entered;
   const left = limit ? (timerPaused ? limit : Math.max(0, limit - Math.floor((now - startedAt) / 1000))) : 0;
 
   async function runCode() {
@@ -1209,10 +1511,10 @@ function SessionStep({
     <div className="space-y-4">
       {notice && <p className="rounded-control border border-warning/30 bg-warning/10 p-3 text-sm text-warning">{notice}</p>}
 
-      <div className="sticky top-0 z-10 -mx-4 border-b border-border bg-bg/90 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+      <div className="sticky top-[69px] z-10 -mx-4 border-b border-border bg-bg/90 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6 print:static">
         <div className="flex items-center justify-between text-sm">
           <span className="font-medium">
-            Question {i + 1} <span className="text-muted">of {questions.length}</span>
+            Question {i + 1} <span className="text-muted-foreground">of {questions.length}</span>
           </span>
           {limit > 0 && !evaluation && <TimerReadout left={left} limit={limit} />}
         </div>
@@ -1228,9 +1530,13 @@ function SessionStep({
         </div>
       </div>
 
+      <div className={cn("grid gap-4", interviewer && !isCoding && "lg:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] lg:items-start")}>
       {interviewer && (
+        <div className={cn(!isCoding && "lg:sticky lg:top-[136px]")}>
         <InterviewerPanel
           avatarId={options.interviewer}
+          onEntered={handleEntered}
+          compact={isCoding}
           speaking={speaking}
           cue={cue}
           caption={caption}
@@ -1252,9 +1558,10 @@ function SessionStep({
                     : "Your turn"
           }
         />
+        </div>
       )}
 
-      <section className="card space-y-5" aria-labelledby="q-title">
+      <section className="card min-w-0 space-y-5" aria-labelledby="q-title">
         <div className="flex flex-wrap gap-2 text-xs">
           <span className="badge capitalize bg-brand/10! text-brand!">{q.category}</span>
           <span className="badge">{q.topic}</span>
@@ -1272,7 +1579,7 @@ function SessionStep({
               <code>{b.value}</code>
             </pre>
           ) : (
-            <p key={k} className="text-muted">
+            <p key={k} className="text-muted-foreground">
               <Inline text={b.value} />
             </p>
           ),
@@ -1303,7 +1610,7 @@ function SessionStep({
                 >
                   <span
                     className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-xs font-bold ${
-                      correct ? "bg-success text-on-brand" : picked ? "bg-danger text-on-brand" : "bg-surface-2 text-muted"
+                      correct ? "bg-success text-on-brand" : picked ? "bg-danger text-on-brand" : "bg-surface-2 text-muted-foreground"
                     }`}
                     aria-hidden="true"
                   >
@@ -1340,7 +1647,7 @@ function SessionStep({
         ) : (
           <div>
             {q.category === "behavioral" && !evaluation && (
-              <p className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+              <p className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 Structure with STAR:
                 {STAR.map((s) => (
                   <span key={s} className="badge">
@@ -1377,7 +1684,7 @@ function SessionStep({
                     aria-pressed={dictation.listening}
                   >
                     <span
-                      className={`size-2 rounded-full ${dictation.listening ? "bg-danger motion-safe:animate-pulse" : "bg-muted/60"}`}
+                      className={`size-2 rounded-full ${dictation.listening ? "bg-danger motion-safe:animate-pulse" : "bg-muted-foreground/60"}`}
                       aria-hidden="true"
                     />
                     <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -1396,7 +1703,7 @@ function SessionStep({
               </div>
             )}
             {dictation.listening && dictation.interim && (
-              <p className="mt-1 text-sm italic text-muted" aria-live="polite">
+              <p className="mt-1 text-sm italic text-muted-foreground" aria-live="polite">
                 {dictation.interim}…
               </p>
             )}
@@ -1452,7 +1759,7 @@ function SessionStep({
             </>
           )}
           {!evaluation && q.type === "mcq" && busy && (
-            <p className="flex items-center gap-2 text-sm text-muted">
+            <p className="flex items-center gap-2 text-sm text-muted-foreground">
               <Spinner /> Checking…
             </p>
           )}
@@ -1463,6 +1770,7 @@ function SessionStep({
           )}
         </div>
       </section>
+      </div>
     </div>
   );
 }
@@ -1488,7 +1796,7 @@ function TestPanel({ tests, functionName, run }: { tests: TestCase[]; functionNa
           return (
             <li key={k} className="flex items-start gap-2.5 px-3 py-2 font-mono text-xs">
               <span
-                className={`mt-px shrink-0 font-sans font-bold ${!r ? "text-muted" : r.pass ? "text-success" : "text-danger"}`}
+                className={`mt-px shrink-0 font-sans font-bold ${!r ? "text-muted-foreground" : r.pass ? "text-success" : "text-danger"}`}
                 aria-label={!r ? "not run" : r.pass ? "passed" : "failed"}
               >
                 {!r ? "○" : r.pass ? "✓" : "✗"}
@@ -1548,7 +1856,7 @@ function FeedbackBlock({ ev, code = false }: { ev: Evaluation; code?: boolean })
               <blockquote className="mt-1.5 whitespace-pre-line border-l-2 border-brand/50 pl-3 leading-relaxed text-fg/85">
                 <Inline text={ev.modelAnswer} />
               </blockquote>
-              {/\[[^\]]+\]/.test(ev.modelAnswer) && <p className="mt-1.5 text-xs text-muted">Fill the [brackets] with your own details.</p>}
+              {/\[[^\]]+\]/.test(ev.modelAnswer) && <p className="mt-1.5 text-xs text-muted-foreground">Fill the [brackets] with your own details.</p>}
             </>
           )}
         </div>
@@ -1561,7 +1869,7 @@ function List({ title, items, tone }: { title: string; items: string[]; tone: st
   return (
     <div>
       <p className={`font-semibold ${tone}`}>{title}</p>
-      <ul className="list-disc space-y-0.5 pl-5 text-muted">
+      <ul className="list-disc space-y-0.5 pl-5 text-muted-foreground">
         {items.map((s, k) => (
           <li key={k}>{s}</li>
         ))}
@@ -1627,12 +1935,12 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
         <div className={`mt-5 grid grid-cols-2 gap-3 text-sm ${cats.length === 3 ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
           {cats.map(({ c, rs }) => (
             <div key={c} className="rounded-control bg-surface-2 p-3">
-              <p className="text-xs text-muted">{c}</p>
+              <p className="text-xs text-muted-foreground">{c}</p>
               <p className="text-lg font-semibold">{rs.length ? `${avg(rs).toFixed(1)}/5` : "-"}</p>
             </div>
           ))}
           <div className="rounded-control bg-surface-2 p-3">
-            <p className="text-xs text-muted">Avg. time</p>
+            <p className="text-xs text-muted-foreground">Avg. time</p>
             <p className="text-lg font-semibold">{avgSeconds}s</p>
           </div>
         </div>
@@ -1653,7 +1961,7 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
               <li key={skill}>
                 <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">
                   <span className="min-w-0 truncate font-medium">{skill}</span>
-                  <span className="shrink-0 text-muted">
+                  <span className="shrink-0 text-muted-foreground">
                     <b className="text-fg">{score.toFixed(1)}/5</b> · {rs.length} question{rs.length > 1 ? "s" : ""}
                   </span>
                 </div>
@@ -1677,7 +1985,7 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
           <ul className="list-disc space-y-1 pl-5 text-sm">
             {weak.map((r) => (
               <li key={r.question.id}>
-                <b>{r.question.topic}:</b> <span className="text-muted">{r.evaluation.improvements.find(Boolean) ?? r.question.prompt}</span>
+                <b>{r.question.topic}:</b> <span className="text-muted-foreground">{r.evaluation.improvements.find(Boolean) ?? r.question.prompt}</span>
               </li>
             ))}
           </ul>
@@ -1694,7 +2002,7 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
               <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${scoreTone(r.evaluation.score)}`}>{r.evaluation.score}/5</span>
               <span className="flex-1">
                 {n + 1}. <Inline text={parsePrompt(r.question.prompt).title} />
-                <span className="mt-0.5 block text-xs font-normal text-muted">
+                <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
                   {r.secondsUsed}s{r.timedOut ? " · timed out" : ""}
                 </span>
               </span>
@@ -1706,7 +2014,7 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
                 </pre>
               )}
               {r.question.type === "open" && (
-                <p className="whitespace-pre-wrap text-sm text-muted">
+                <p className="whitespace-pre-wrap text-sm text-muted-foreground">
                   <b className="text-fg">Your answer:</b> {r.answer || "(skipped)"}
                 </p>
               )}
@@ -1725,14 +2033,17 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
 function HistoryButton({ open, onClick }: { open: boolean; onClick: () => void }) {
   const count = useHistory()?.length ?? 0;
   return (
-    <button type="button" onClick={onClick} aria-pressed={open} title="Interview history" className="btn-secondary relative px-3!">
-      <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-        <path d="M3 3v5h5M12 7v5l3 2" />
-      </svg>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={open}
+      title="Interview history"
+      className={cn("btn-secondary relative min-w-11 px-3!", open && "border-brand/40 bg-brand-soft hover:bg-brand-soft")}
+    >
+      <HistoryIcon className="size-4" aria-hidden="true" />
       <span className="sr-only sm:not-sr-only">History</span>
       {count > 0 && (
-        <span className="absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-full bg-brand px-1 text-[10px] font-bold leading-5 text-on-brand sm:static sm:min-w-0 sm:bg-transparent sm:p-0 sm:text-xs sm:font-medium sm:leading-normal sm:text-muted">
+        <span className="absolute -top-1.5 -right-1.5 grid min-w-5 place-items-center rounded-full bg-brand px-1 font-mono text-[10px] font-bold leading-5 text-on-brand tabular-nums ring-2 ring-bg sm:static sm:min-w-5 sm:bg-surface-2 sm:px-1.5 sm:text-[11px] sm:font-semibold sm:text-muted-foreground sm:ring-0">
           <span className="sr-only">, </span>
           {count}
           <span className="sr-only"> saved</span>
@@ -1804,7 +2115,7 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Your history</h1>
-        <p className="text-sm text-muted">Finished interviews and how your scores change.</p>
+        <p className="text-sm text-muted-foreground">Finished interviews and how your scores change.</p>
       </div>
       <button className="btn-secondary w-full sm:w-auto" onClick={onClose}>
         Back to interview
@@ -1824,7 +2135,7 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
     return (
       <div className="space-y-5">
         {header}
-        <p className="flex items-center gap-2 text-sm text-muted">
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Spinner /> Loading…
         </p>
       </div>
@@ -1836,7 +2147,7 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
         {header}
         <div className="card text-center">
           <p className="font-medium">No saved interviews yet</p>
-          <p className="mt-1 text-sm text-muted">Finish an interview and its report shows up here, so you can track your progress.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Finish an interview and its report shows up here, so you can track your progress.</p>
         </div>
         <SharedLinks />
       </div>
@@ -1863,14 +2174,14 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
             ["Since last", change === null ? "-" : `${change > 0 ? "+" : ""}${change}%`],
           ].map(([k, v]) => (
             <div key={k} className="rounded-control bg-surface-2 p-3">
-              <p className="text-xs text-muted">{k}</p>
+              <p className="text-xs text-muted-foreground">{k}</p>
               <p className={`text-lg font-semibold ${k === "Since last" && change ? (change > 0 ? "text-success" : "text-danger") : ""}`}>{v}</p>
             </div>
           ))}
         </div>
         {trend.length > 1 && (
           <div>
-            <p className="mb-2 text-xs text-muted">Last {trend.length} scores, oldest to newest</p>
+            <p className="mb-2 text-xs text-muted-foreground">Last {trend.length} scores, oldest to newest</p>
             <ol className="flex h-24 items-end gap-1 sm:gap-1.5" aria-label="Score trend">
               {trend.map((e) => (
                 <li key={e.id} className="flex h-full flex-1 flex-col justify-end" title={`${dateFmt(e.createdAt)}: ${e.pct}%`}>
@@ -1915,7 +2226,7 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
             const meta = (
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{e.role || "Interview"}</span>
-                <span className="block text-xs text-muted">
+                <span className="block text-xs text-muted-foreground">
                   {dateFmt(e.createdAt)} · <span className="capitalize">{e.level}</span> · {e.count} question{e.count === 1 ? "" : "s"}
                   <span className="hidden sm:inline"> · {e.kinds.map((k) => kindLabel[k]).join(", ")}</span>
                 </span>
@@ -1941,11 +2252,11 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
                     >
                       {pill}
                       {meta}
-                      {opening === e.id ? <Spinner /> : <span aria-hidden="true" className="text-muted">›</span>}
+                      {opening === e.id ? <Spinner /> : <span aria-hidden="true" className="text-muted-foreground">›</span>}
                     </button>
                     <button
                       type="button"
-                      className="mr-1 grid size-11 shrink-0 place-items-center rounded-control text-muted hover:bg-danger/10 hover:text-danger"
+                      className="mr-1 grid size-11 shrink-0 place-items-center rounded-control text-muted-foreground hover:bg-danger/10 hover:text-danger"
                       aria-label={`Delete ${e.role || "interview"} from ${dateFmt(e.createdAt)}`}
                       title="Delete"
                       onClick={() => void remove([e.id])}
@@ -2004,7 +2315,7 @@ function PastReport({ entry, onBack }: { entry: HistoryEntry; onBack: () => void
           ‹ All interviews
         </button>
         <h1 className="text-xl font-bold">{entry.role || "Interview"}</h1>
-        <p className="text-sm text-muted">
+        <p className="text-sm text-muted-foreground">
           {dateFmt(entry.createdAt)} · <span className="capitalize">{entry.level}</span>
         </p>
       </div>
@@ -2093,7 +2404,7 @@ function ShareDialog({ share, onClose }: { share: CreatedShare; onClose: () => v
           <h2 id="share-title" className="text-lg font-semibold">
             Share this report
           </h2>
-          <p className="mt-1 text-sm text-muted">The viewer needs the link and the access code. Send the code separately, for example in another message.</p>
+          <p className="mt-1 text-sm text-muted-foreground">The viewer needs the link and the access code. Send the code separately, for example in another message.</p>
         </div>
 
         <div>
@@ -2129,7 +2440,7 @@ function ShareDialog({ share, onClose }: { share: CreatedShare; onClose: () => v
           <p className="hint">Write it down now: it is shown only once.</p>
         </div>
 
-        <p className="rounded-control bg-surface-2 p-3 text-xs text-muted">
+        <p className="rounded-control bg-surface-2 p-3 text-xs text-muted-foreground">
           {share.kind === "short"
             ? `Anyone with both can see this report, including your answers. You can revoke the link any time in History. It stops working after ${share.expiresInDays ?? 180} days.`
             : "The report is encrypted inside the link, so it can't be read without the code. Links like this can't be revoked, because nothing is stored on a server."}
@@ -2180,7 +2491,7 @@ function SharedView({ target, onLeave }: { target: ShareTarget; onLeave: () => v
     return (
       <div className="card space-y-3 text-center">
         <p className="text-lg font-semibold">This report isn&apos;t available</p>
-        <p className="text-sm text-muted">{gone}</p>
+        <p className="text-sm text-muted-foreground">{gone}</p>
         {leave}
       </div>
     );
@@ -2202,7 +2513,7 @@ function SharedView({ target, onLeave }: { target: ShareTarget; onLeave: () => v
             </svg>
           </span>
           <h1 className="mt-3 text-xl font-bold">A protected interview report</h1>
-          <p className="mt-1 text-sm text-muted">Enter the access code the person who shared it gave you.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Enter the access code the person who shared it gave you.</p>
         </div>
         <div>
           <label htmlFor="access-code" className="label">
@@ -2246,7 +2557,7 @@ function SharedView({ target, onLeave }: { target: ShareTarget; onLeave: () => v
     <div className="space-y-5">
       <div className="rounded-control border border-brand/30 bg-brand/5 p-4 text-sm print:hidden">
         <p className="font-medium">Shared interview report</p>
-        <p className="text-muted">
+        <p className="text-muted-foreground">
           {report.role || "Interview"} · <span className="capitalize">{report.level}</span>
           {report.createdAt ? ` · ${dateFmt(report.createdAt)}` : ""}
         </p>
@@ -2302,7 +2613,7 @@ function SharedLinks() {
         <h2 id="links-title" className="text-lg font-semibold">
           Shared links
         </h2>
-        <p className="text-sm text-muted">People with a link and its code can see that report. Revoke a link to stop it working right away.</p>
+        <p className="text-sm text-muted-foreground">People with a link and its code can see that report. Revoke a link to stop it working right away.</p>
       </div>
       {error && <p className="text-sm text-danger">{error}</p>}
       <ul className="divide-y divide-border rounded-control border border-border">
@@ -2310,7 +2621,7 @@ function SharedLinks() {
           <li key={s.id} className="flex flex-wrap items-center gap-2 p-3">
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">{s.role || "Interview"}</span>
-              <span className="block text-xs text-muted">
+              <span className="block text-xs text-muted-foreground">
                 Shared {dateFmt(s.createdAt)} · expires {new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(s.expiresAt)}
               </span>
             </span>
@@ -2374,10 +2685,10 @@ function StoragePanel() {
     <div className="rounded-control border border-border bg-surface p-3 text-sm sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="flex items-center gap-2">
-          <span className={`size-2 shrink-0 rounded-full ${online ? "bg-success" : "bg-muted/60"}`} aria-hidden="true" />
+          <span className={`size-2 shrink-0 rounded-full ${online ? "bg-success" : "bg-muted-foreground/60"}`} aria-hidden="true" />
           <span>
             <b>{online ? "Saved online" : "Saved on this device"}</b>
-            <span className="block text-xs text-muted">
+            <span className="block text-xs text-muted-foreground">
               {online ? "Open the same history on another device with your sync code." : serverOnline ? "Only this browser can see it." : "Only this browser can see it. Online storage isn't set up on this server."}
             </span>
           </span>
@@ -2394,7 +2705,7 @@ function StoragePanel() {
         <details className="mt-2">
           <summary className="min-h-11 cursor-pointer py-2 font-medium text-brand">Sync code and other devices</summary>
           <div className="space-y-3 pt-1">
-            <p className="text-xs text-muted">This code is the key to your online history. Anyone who has it can see and delete it, so keep it private.</p>
+            <p className="text-xs text-muted-foreground">This code is the key to your online history. Anyone who has it can see and delete it, so keep it private.</p>
             <div className="flex gap-2">
               <input readOnly aria-label="Your sync code" className="field font-mono text-xs" type={showCode ? "text" : "password"} value={ownerKey()} />
               <button type="button" className="btn-secondary shrink-0 px-3!" onClick={() => setShowCode(!showCode)}>
@@ -2437,7 +2748,7 @@ function StoragePanel() {
 
       {online && onDevice > 0 && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <p className="text-xs text-muted">
+          <p className="text-xs text-muted-foreground">
             {onDevice} interview{onDevice === 1 ? " is" : "s are"} saved only on this device.
           </p>
           <button
