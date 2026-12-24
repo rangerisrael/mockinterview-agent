@@ -26,7 +26,7 @@ const LANGS: Record<string, { id: string; ext: string; label: string; color: str
 export const langInfo = (language?: string) =>
   LANGS[(language ?? "").toLowerCase()] ?? { id: "plaintext", ext: "txt", label: language || "Plain text", color: "#858585", tab: 2 };
 
-const MONO = "var(--font-geist-mono), Consolas, 'Courier New', monospace";
+const MONO = "var(--font-space-mono), Consolas, 'Courier New', monospace";
 
 interface Props {
   value: string;

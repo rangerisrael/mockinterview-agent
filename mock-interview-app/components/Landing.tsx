@@ -130,7 +130,7 @@ export function SessionPreview() {
         <div className="space-y-5 p-5 sm:p-6">
           {/* Question */}
           <div className="rounded-xl border border-border bg-surface-2/60 p-4">
-            <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-[0.08em]">
+            <div className="flex items-center justify-between gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.08em]">
               <span className="text-brand">Technical · System design</span>
               <span className="text-muted-foreground normal-case tracking-normal">Q1 of 5</span>
             </div>

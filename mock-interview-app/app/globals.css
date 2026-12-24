@@ -9,25 +9,38 @@
   Contrast pairs were checked with scripts/check_contrast.py (AA or better).
 */
 :root {
-  /* Base palette: forest green on warm cream, amber for highlights. */
-  --bg: #f7f6f1;
+  /* Light: crisp blue on white. Blue primary, deep navy text, slate secondary text, pale blue tints.
+     Contrast (scripts/check_contrast.py): text 15.8:1, muted 5.4:1 on white, white on blue 5.2:1,
+     blue on its tint 4.6:1, field borders 3.2:1. */
+  --bg: #f8fafd;
   --surface: #ffffff;
-  --surface-2: #f0eee6;
-  --border: #e4e1d6;
-  --input: #8f8a7a; /* 3.45:1 on white: form borders meet the 3:1 UI minimum */
-  --text: #15201b;
-  --text-muted: #5b6660;
-  --brand: #1d4b35;
-  --brand-hover: #163b29;
-  --brand-soft: #e3ece6;
+  --surface-2: #eef3fb;
+  --border: #e3e8f0;
+  --input: #8592a8;
+  --text: #0f1e3d;
+  --text-muted: #5b6b86;
+  --brand: #2463eb;
+  --brand-hover: #1d4fd8;
+  --brand-soft: #edf3fe;
   --on-brand: #ffffff;
   --amber: #b45309;
-  --amber-soft: #fdf4e3;
-  --success: #166534;
-  --warning: #a3470a; /* amber text tone; --amber is for fills and icons */
-  --danger: #b42318;
-  --ring: #2f6b4f;
-  --card-shadow: 0 1px 2px rgb(21 32 27 / 0.04), 0 10px 30px -12px rgb(21 32 27 / 0.12);
+  --amber-soft: #fef3e2;
+  --tertiary: #1e3a8a;
+  --tertiary-soft: #e0e7ff;
+  --success: #15803d;
+  --warning: #b45309;
+  --danger: #d92d20;
+  --ring: #2463eb;
+  --card-shadow: 0 1px 2px rgb(15 30 61 / 0.05), 0 12px 32px -16px rgb(36 99 235 / 0.18);
+  /* Glass: frosted, see-through surfaces over the soft blue blobs behind the page. */
+  --glass: rgb(255 255 255 / 0.66);
+  --glass-strong: rgb(255 255 255 / 0.82);
+  --glass-border: rgb(255 255 255 / 0.8);
+  --glass-edge: rgb(15 30 61 / 0.08);
+  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.95);
+  --blob-1: rgb(36 99 235 / 0.16);
+  --blob-2: rgb(96 165 250 / 0.2);
+  --blob-3: rgb(147 197 253 / 0.22);
   --radius: 0.75rem;
   color-scheme: light dark;
 
@@ -49,8 +62,45 @@
   --destructive: var(--danger);
 }
 
+/*
+  Dark theme. <html data-theme> is set before paint by THEME_SCRIPT (lib/theme.ts) from the user's choice
+  (Light / Dark / System). Without JavaScript the OS setting decides. Keep the two token blocks identical.
+*/
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  /* Desaturated green-black surfaces; lighter green brand with dark text on it. */
+  --bg: #0e1411;
+  --surface: #161e1a;
+  --surface-2: #1f2924;
+  --border: #2b3731;
+  --input: #5d6b63; /* 3.04:1 on surface */
+  --text: #ecefe9;
+  --text-muted: #9ba79f;
+  --brand: #7fd1a3;
+  --brand-hover: #9fdcb9;
+  --brand-soft: #1c3328;
+  --on-brand: #0b1a12;
+  --amber: #f5b454;
+  --amber-soft: #33270f;
+  --tertiary: #ffb2b9;
+  --tertiary-soft: #3d1820;
+  --success: #4ade80;
+  --warning: #f5b454;
+  --danger: #f87171;
+  --ring: #7fd1a3;
+  --card-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -12px rgb(0 0 0 / 0.5);
+  --glass: rgb(22 30 26 / 0.55);
+  --glass-strong: rgb(31 41 36 / 0.72);
+  --glass-border: rgb(255 255 255 / 0.09);
+  --glass-edge: rgb(0 0 0 / 0.35);
+  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  --blob-1: rgb(127 209 163 / 0.16);
+  --blob-2: rgb(245 180 84 / 0.1);
+  --blob-3: rgb(255 178 185 / 0.08);
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     /* Desaturated green-black surfaces; lighter green brand with dark text on it. */
     --bg: #0e1411;
     --surface: #161e1a;
@@ -65,12 +115,35 @@
     --on-brand: #0b1a12;
     --amber: #f5b454;
     --amber-soft: #33270f;
+    --tertiary: #ffb2b9;
+    --tertiary-soft: #3d1820;
     --success: #4ade80;
     --warning: #f5b454;
     --danger: #f87171;
     --ring: #7fd1a3;
     --card-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -12px rgb(0 0 0 / 0.5);
+    --glass: rgb(22 30 26 / 0.55);
+    --glass-strong: rgb(31 41 36 / 0.72);
+    --glass-border: rgb(255 255 255 / 0.09);
+    --glass-edge: rgb(0 0 0 / 0.35);
+    --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.06);
+    --blob-1: rgb(127 209 163 / 0.16);
+    --blob-2: rgb(245 180 84 / 0.1);
+    --blob-3: rgb(255 178 185 / 0.08);
   }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* Tailwind `dark:` follows the chosen theme, not only the OS. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* No staggered colour fades while the theme switches. */
+.theme-switching,
+.theme-switching * {
+  transition: none !important;
 }
 
 @theme inline {
@@ -85,6 +158,8 @@
   --color-on-brand: var(--on-brand);
   --color-amber: var(--amber);
   --color-amber-soft: var(--amber-soft);
+  --color-tertiary: var(--tertiary);
+  --color-tertiary-soft: var(--tertiary-soft);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
@@ -118,10 +193,14 @@
   --radius-control: calc(var(--radius) - 2px);
 
   --shadow-card: var(--card-shadow);
+  --color-glass: var(--glass);
+  --color-glass-strong: var(--glass-strong);
+  --color-glass-border: var(--glass-border);
 
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-  --font-display: var(--font-bricolage), var(--font-geist-sans);
+  /* Editorial type: Space Grotesk headings, Instrument Sans body, Space Mono labels and code. */
+  --font-sans: var(--font-instrument);
+  --font-mono: var(--font-space-mono);
+  --font-display: var(--font-space-grotesk), var(--font-instrument);
 }
 
 @layer base {
@@ -131,6 +210,8 @@
 
   body {
     background: var(--bg);
+    /* Keeps the colour blobs (body::before) behind the content but above the page colour. */
+    isolation: isolate;
     color: var(--text);
     font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
     line-height: 1.6;
@@ -140,10 +221,26 @@
     border-color: var(--border);
   }
 
+  /* Soft colour blobs the glass surfaces blur. Fixed, so they don't scroll away. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(42rem 32rem at 8% -6%, var(--blob-1), transparent 70%),
+      radial-gradient(36rem 30rem at 100% 18%, var(--blob-2), transparent 70%),
+      radial-gradient(40rem 34rem at 40% 108%, var(--blob-3), transparent 70%),
+      radial-gradient(28rem 24rem at 92% 92%, var(--blob-1), transparent 70%);
+  }
+
   h1,
   h2,
   h3 {
     text-wrap: balance;
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
   }
 
   /* In the base layer so component utilities (e.g. shadcn's focus ring) can override it. */
@@ -159,7 +256,7 @@
 
 @layer components {
   .card {
-    @apply rounded-card border border-border bg-surface p-5 shadow-card sm:p-6;
+    @apply glass rounded-card p-5 sm:p-6;
   }
   .btn-primary,
   .btn-secondary {
@@ -169,10 +266,10 @@
     @apply bg-brand text-on-brand shadow-[0_1px_2px_rgb(0_0_0/0.08),inset_0_1px_0_rgb(255_255_255/0.08)] hover:bg-brand-hover;
   }
   .btn-secondary {
-    @apply border border-border bg-surface text-fg shadow-[0_1px_2px_rgb(0_0_0/0.04)] hover:bg-surface-2;
+    @apply border border-glass-border bg-glass-strong text-fg shadow-[0_1px_2px_rgb(0_0_0/0.04),var(--glass-highlight)] backdrop-blur-md hover:bg-surface;
   }
   .field {
-    @apply min-h-11 w-full rounded-control border border-input bg-surface px-3.5 py-2.5 text-base text-fg transition-[border-color,box-shadow] duration-150 placeholder:text-muted-foreground hover:border-fg/50 focus-visible:border-brand focus-visible:shadow-[0_0_0_3px_color-mix(in_oklab,var(--brand)_18%,transparent)] sm:text-sm;
+    @apply min-h-11 w-full rounded-control border border-input bg-glass-strong px-3.5 py-2.5 text-base text-fg transition-[border-color,box-shadow] duration-150 placeholder:text-muted-foreground hover:border-fg/50 focus-visible:border-brand focus-visible:shadow-[0_0_0_3px_color-mix(in_oklab,var(--brand)_18%,transparent)] sm:text-sm;
   }
   /* Keep Chrome's autofill from painting fields blue/yellow, off-theme. */
   .field:-webkit-autofill,
@@ -190,6 +287,39 @@
   }
   .badge {
     @apply inline-flex items-center rounded-full border border-border bg-surface-2 px-2.5 py-0.5 text-xs font-medium text-muted-foreground;
+  }
+  /* Small uppercase mono label ("eyebrow"), the design system's Label SM. */
+  .eyebrow {
+    @apply font-mono text-[11px] font-bold uppercase tracking-[0.08em] text-muted-foreground;
+  }
+}
+
+/* Frosted glass surface: see-through, blurred, with a bright top edge. */
+@utility glass {
+  background-color: var(--glass);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 0 0 1px var(--glass-edge),
+    var(--glass-highlight),
+    var(--card-shadow);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+}
+
+/* Solid surfaces when the system asks for less transparency, and when printing. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass: var(--surface);
+    --glass-strong: var(--surface);
+    --glass-border: var(--border);
+  }
+  body::before {
+    display: none;
+  }
+}
+@media print {
+  body::before {
+    display: none;
   }
 }
 

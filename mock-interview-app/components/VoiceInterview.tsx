@@ -521,7 +521,7 @@ function CallView({
             Live · <span className={cn("font-mono tabular-nums", left <= 60 && "text-warning")}>{mmss(left)}</span>
           </div>
           <div className="pointer-events-none absolute bottom-3 left-3 rounded-xl bg-black/70 px-3.5 py-2 text-white backdrop-blur-md">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-white/70">{speaking ? "Speaking" : userTalking ? "Listening to you" : "Your interviewer"}</p>
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-white/70">{speaking ? "Speaking" : userTalking ? "Listening to you" : "Your interviewer"}</p>
             <p className="text-sm font-semibold">
               {who.name} <span className="font-normal text-white/80">· {who.title}</span>
             </p>
@@ -655,7 +655,7 @@ function VoiceReport({
     <motion.div className="grid items-start gap-5 lg:grid-cols-12" variants={staggerContainer(0.06)} initial="hidden" animate="show">
       <motion.aside className="space-y-4 lg:sticky lg:top-24 lg:col-span-4" variants={fadeUp}>
         <section className="card text-center" aria-labelledby="vr-title">
-          <h1 id="vr-title" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <h1 id="vr-title" className="font-mono text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             Conversation feedback
           </h1>
           {!feedback && !failed ? (
@@ -679,7 +679,7 @@ function VoiceReport({
               ["Fillers", stats.fillerCount],
             ].map(([k, v]) => (
               <div key={k} className="rounded-control border border-border bg-surface-2/60 px-2.5 py-2">
-                <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{k}</dt>
+                <dt className="font-mono text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{k}</dt>
                 <dd className="text-lg font-semibold tabular-nums">{v}</dd>
               </div>
             ))}
