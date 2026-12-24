@@ -85,11 +85,15 @@ export interface SetupOptions {
   behavioralCount: number;
   /** Talking 3D interviewer: an avatar id from lib/avatars, or "off". */
   interviewer: string;
+  /** How the interviewer is posed: standing behind the desk, or seated on a chair. Missing = "stand". */
+  interviewerPose?: InterviewerPose;
   /** Browser voice (voiceURI); empty = pick automatically. */
   voiceURI: string;
   /** Speech rate, 0.8-1.25. */
   speechRate: number;
 }
+
+export type InterviewerPose = "stand" | "sit";
 
 export interface Result {
   question: Question;

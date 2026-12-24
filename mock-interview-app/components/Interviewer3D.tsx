@@ -6,7 +6,8 @@ import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { CLIPS, MIXAMO_SOURCE, POLYGON_BONES, POLYGON_TEXTURE, avatarById, type AvatarInfo } from "@/lib/avatars";
 import { speechActivity } from "@/lib/speech";
-import { buildOffice, type Office } from "./office/buildOffice";
+import { buildChair, buildOffice, CHAIR_SEAT, type Office } from "./office/buildOffice";
+import type { InterviewerPose } from "@/lib/types";
 
 export type Cue = { kind: "greet" | "handshake"; key: number } | null;
 type Status = "loading" | "ready" | "fallback";
@@ -53,6 +54,18 @@ function loadClip(url: string) {
     clipCache.set(url, p);
   }
   return p;
+}
+
+/* ---------- Seated pose: lower body from "Sitting Idle", upper body from the other clips ---------- */
+/** Mixamo tracks the seated pose keeps: hips, lowest spine bone and legs. */
+const LOWER_BODY = /^mixamorig(Hips|Spine|(Left|Right)(UpLeg|Leg|Foot|ToeBase|Toe_End))\./;
+
+/** A copy of `clip` with only the lower-body tracks (lower = true) or only the upper-body ones. */
+function bodyPart(clip: THREE.AnimationClip, lower: boolean) {
+  const part = clip.clone();
+  part.name = `${clip.name}#${lower ? "lower" : "upper"}`;
+  part.tracks = part.tracks.filter((t) => LOWER_BODY.test(t.name) === lower);
+  return part;
 }
 
 function loadAtlas() {
@@ -212,6 +225,7 @@ export default function Interviewer3D({
   variant = "portrait",
   entrance = false,
   onEntered,
+  pose = "stand",
 }: {
   avatarId: string;
   speaking: boolean;
@@ -223,6 +237,8 @@ export default function Interviewer3D({
   entrance?: boolean;
   /** Office only: called once when the camera has settled (or the walk-in was skipped or failed). */
   onEntered?: () => void;
+  /** Standing behind the desk, or seated on a chair. */
+  pose?: InterviewerPose;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const ctl = useRef<Controls | null>(null);
@@ -233,6 +249,7 @@ export default function Interviewer3D({
   const [phase, setPhase] = useState<Phase>(variant === "office" && entrance ? "arriving" : "seated");
   const avatar = avatarById(avatarId);
   const office = variant === "office";
+  const sit = pose === "sit";
 
   useEffect(() => {
     entered.current = onEntered;
@@ -347,9 +364,15 @@ export default function Interviewer3D({
       pose.look.copy(start.look);
       pose.fov = start.fov;
     } else {
-      // Waist-up framing with room above the head for waves and gestures.
-      camera.position.set(0, 142, 305);
-      camera.lookAt(0, 124, 0);
+      // Standing: waist-up framing with room above the head for waves and gestures.
+      // Seated: lower, to show the whole figure on its chair.
+      if (sit) {
+        camera.position.set(0, 104, 330);
+        camera.lookAt(0, 84, 0);
+      } else {
+        camera.position.set(0, 142, 305);
+        camera.lookAt(0, 124, 0);
+      }
       scene.add(new THREE.HemisphereLight(0xffffff, 0x8888aa, 2.4));
       const key = new THREE.DirectionalLight(0xffffff, 2.2);
       key.position.set(80, 220, 260);
@@ -420,13 +443,29 @@ export default function Interviewer3D({
       });
       scene.add(shown);
       const chest = shown.getObjectByName(info.rig === "polygon" ? "spine_03" : "mixamorigSpine2");
-      return { src, retarget, head, chest, talk0, greet, listen };
+      const hips = shown.getObjectByName(info.rig === "polygon" ? "Pelvis" : "mixamorigHips");
+      // Seated: without the clip, fall back to standing rather than failing.
+      const sitClip = sit ? await loadClip(CLIPS.sit).catch(() => null) : null;
+      return { src, retarget, head, chest, hips, talk0, greet, listen, sitClip };
     }
 
     type Rig = Awaited<ReturnType<typeof build>>;
     let rig: Rig | null = null;
+    let chairDispose: (() => void) | null = null;
     let mixer: THREE.AnimationMixer | null = null;
     const acts: Partial<Record<"idle" | "talk0" | "talk1" | "greet" | "handshake", THREE.AnimationAction>> = {};
+    /** Seated only: the chair, placed under the hips once the pose has been applied. */
+    let chair: ReturnType<typeof buildChair> | null = null;
+    let chairFrames = 0;
+    const placeChair = () => {
+      if (!chair || !rig?.hips || chairFrames++ < 2) return;
+      const p = rig.hips.getWorldPosition(new THREE.Vector3());
+      // The hip joint sits ~9 cm above the seat; the chair sits a little behind it.
+      chair.group.scale.y = THREE.MathUtils.clamp((p.y - 9) / CHAIR_SEAT, 0.6, 1.4);
+      chair.group.position.set(p.x, 0, p.z + 6);
+      chair.group.visible = true;
+      chair = null; // placed once; the scene still holds it
+    };
 
     /* Render loop: starts at once in the office (the room shows while the avatar loads). */
     let last = performance.now();
@@ -456,6 +495,7 @@ export default function Interviewer3D({
       if (rig && mixer) {
         mixer.update(dt);
         rig.retarget?.();
+        placeChair();
         // Listening: slow breathing plus an attentive "mm-hmm" nod every few seconds.
         const listenWeight = acts.idle!.enabled ? acts.idle!.getEffectiveWeight() : 0;
         if (listenWeight > 0.01 && !reduceMotion) {
@@ -492,9 +532,21 @@ export default function Interviewer3D({
       rig = built;
 
       mixer = new THREE.AnimationMixer(rig.src);
-      acts.idle = mixer.clipAction(rig.listen);
-      acts.talk0 = mixer.clipAction(rig.talk0);
-      acts.greet = mixer.clipAction(rig.greet);
+      // Seated: "Sitting Idle" always drives the hips and legs; every other clip moves only the upper body.
+      const seated = !!rig.sitClip;
+      const upper = (c: THREE.AnimationClip) => (seated ? bodyPart(c, false) : c);
+      if (rig.sitClip) {
+        mixer.clipAction(bodyPart(rig.sitClip, true)).setEffectiveTimeScale(reduceMotion ? 0 : 1).play();
+        acts.idle = mixer.clipAction(bodyPart(rig.sitClip, false));
+        const c = buildChair({ lite, shadows: office && !lite });
+        c.group.visible = false;
+        scene.add(c.group);
+        chair = c;
+        chairDispose = c.dispose;
+        if (room) room.interviewerChair.visible = false;
+      } else acts.idle = mixer.clipAction(rig.listen);
+      acts.talk0 = mixer.clipAction(upper(rig.talk0));
+      acts.greet = mixer.clipAction(upper(rig.greet));
       const m = mixer;
       let current: THREE.AnimationAction | null = null;
       let oneShot = false;
@@ -504,8 +556,8 @@ export default function Interviewer3D({
         want.current.speaking && !reduceMotion ? (talkIdx && acts.talk1 ? acts.talk1 : acts.talk0)! : acts.idle!;
       const fadeTo = (a: THREE.AnimationAction, d = 0.4) => {
         if (a === current) return;
-        // The listening pose is a single held frame.
-        a.reset().setEffectiveTimeScale(a === acts.idle ? 0 : 1).setEffectiveWeight(1).fadeIn(d).play();
+        // The standing listening pose is a single held frame; the seated one is the looping "Sitting Idle".
+        a.reset().setEffectiveTimeScale(a === acts.idle && (!seated || reduceMotion) ? 0 : 1).setEffectiveWeight(1).fadeIn(d).play();
         current?.fadeOut(d);
         current = a;
         el.dataset.anim = a.getClip().name;
@@ -559,8 +611,8 @@ export default function Interviewer3D({
       // Extra clips load in the background.
       void Promise.allSettled([loadClip(CLIPS.talk[1]), loadClip(CLIPS.handshake)]).then(([t1, h]) => {
         if (disposed) return;
-        if (t1.status === "fulfilled") acts.talk1 = m.clipAction(t1.value);
-        if (h.status === "fulfilled") acts.handshake = m.clipAction(h.value);
+        if (t1.status === "fulfilled") acts.talk1 = m.clipAction(upper(t1.value));
+        if (h.status === "fulfilled") acts.handshake = m.clipAction(upper(h.value));
         // A handshake requested while loading still plays.
         if (want.current.cue?.kind === "handshake" && !oneShot && acts.handshake) playCue("handshake");
       });
@@ -580,13 +632,14 @@ export default function Interviewer3D({
         // Avatar materials are per mount; geometry and the atlas are shared through the cache.
         if (mat && !Array.isArray(mat) && mat.type === "MeshLambertMaterial" && (o as THREE.SkinnedMesh).isSkinnedMesh) mat.dispose();
       });
+      chairDispose?.();
       room?.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     };
-    // Rebuild only when the character or the scene type changes.
+    // Rebuild only when the character, the pose or the scene type changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [avatar.id, office]);
+  }, [avatar.id, office, sit]);
 
   return (
     <div className={`relative overflow-hidden ${className}`}>

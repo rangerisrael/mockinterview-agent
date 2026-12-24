@@ -7,7 +7,58 @@ import * as THREE from "three";
  */
 export interface Office {
   group: THREE.Group;
+  /** The interviewer's own chair (pushed back while they stand). Hidden when a seated interviewer brings their own. */
+  interviewerChair: THREE.Group;
   dispose(): void;
+}
+
+/** Seat surface height of buildChair() at scale 1 (cm). */
+export const CHAIR_SEAT = 50;
+
+/**
+ * A standalone office chair for a seated interviewer, facing +z with its back toward -z.
+ * Scale its y so the seat meets the avatar's hips. Used in the office and the setup preview.
+ */
+export function buildChair({ lite = false, shadows = false }: { lite?: boolean; shadows?: boolean } = {}) {
+  const group = new THREE.Group();
+  group.name = "interviewer-chair";
+  const geometries: THREE.BufferGeometry[] = [];
+  const mats = new Map<number, THREE.Material>();
+  const mat = (color: number) => {
+    let m = mats.get(color);
+    if (!m) mats.set(color, (m = new THREE.MeshLambertMaterial({ color, flatShading: true })));
+    return m;
+  };
+  const add = (g: THREE.BufferGeometry, color: number, x: number, y: number, z: number) => {
+    geometries.push(g);
+    const m = new THREE.Mesh(g, mat(color));
+    m.position.set(x, y, z);
+    if (shadows) m.castShadow = m.receiveShadow = true;
+    group.add(m);
+    return m;
+  };
+  const box = (w: number, h: number, d: number, color: number, x: number, y: number, z: number) => add(new THREE.BoxGeometry(w, h, d), color, x, y + h / 2, z);
+  if (lite) add(new THREE.CylinderGeometry(26, 28, 4, 5), C.metal, 0, 2, 0);
+  else
+    for (let k = 0; k < 5; k++) {
+      const leg = box(4, 3, 30, C.metal, 0, 2, 0);
+      leg.rotation.y = (k / 5) * Math.PI * 2;
+      leg.translateZ(14);
+    }
+  add(new THREE.CylinderGeometry(2.5, 2.5, 38, 6), C.metal, 0, 4 + 19, 0);
+  box(52, 8, 50, C.fabric, 0, CHAIR_SEAT - 8, 0);
+  const back = box(48, 58, 7, C.fabric, 0, CHAIR_SEAT + 2, -24);
+  back.rotation.x = -0.12;
+  box(4, 4, 28, C.metal, -27, CHAIR_SEAT + 12, -2);
+  box(4, 4, 28, C.metal, 27, CHAIR_SEAT + 12, -2);
+  return {
+    group,
+    dispose() {
+      geometries.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
+      group.removeFromParent();
+    },
+  };
 }
 
 export interface OfficeOptions {
@@ -294,7 +345,7 @@ export function buildOffice(opts: OfficeOptions): Office {
     return c;
   };
   // The interviewer's chair, pushed back beside them (they stand to greet you).
-  officeChair(-72, -55, 0.55, C.fabric);
+  const interviewerChair = officeChair(-72, -55, 0.55, C.fabric);
   // Visitor chair on the camera side, facing the desk.
   const visitor = new THREE.Group();
   // The camera "sits" here at the end of the walk-in.
@@ -476,6 +527,7 @@ export function buildOffice(opts: OfficeOptions): Office {
 
   return {
     group,
+    interviewerChair,
     dispose() {
       sun.dispose();
       geometries.forEach((g) => g.dispose());
