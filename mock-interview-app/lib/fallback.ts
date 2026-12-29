@@ -1,3 +1,5 @@
+import { jobSkillQuestions, ROLE_BEHAVIORAL, roleQuestions } from "./roleBank";
+import { isITRole } from "./roles";
 import type { Background, Evaluation, Profile, Question, QuestionKind } from "./types";
 
 /** Skill dictionary used for heuristic parsing and offline question selection. */
@@ -96,27 +98,32 @@ function shuffle<T>(a: T[]): T[] {
   return [...a].sort(() => Math.random() - 0.5);
 }
 
+/** Offline questions for a role: the skill bank for IT roles, the job bank (lib/roleBank.ts) for others. */
 export function fallbackQuestions(
+  role: string,
   profile: Profile,
   mode: "interview" | "quiz" | "both",
   count: number,
   focus: string[] = [],
   kinds: QuestionKind[] = ["technical", "behavioral"],
 ): Question[] {
+  const it = isITRole(role);
   const tech: Bank[] = [];
-  const skills = focus.length ? focus : profile.skills;
+  // Outside IT, resume skills the user didn't choose are ignored: this bank only knows software skills.
+  const skills = focus.length ? focus : it ? profile.skills : [];
   const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9#+]/g, "");
   for (const s of skills) {
     const key = Object.keys(TECH).find((k) => norm(k) === norm(s) || (norm(s) === "sql" && k === "PostgreSQL"));
     if (key) tech.push(...TECH[key]);
     // A focus skill the bank doesn't know (e.g. typed in by the user) still gets questions about it.
-    else if (focus.length) tech.push(...skillQuestions(s));
+    else if (focus.length) tech.push(...(it ? skillQuestions(s) : jobSkillQuestions(s)));
   }
   // With a focus, only pad with generic questions when the bank has too few.
-  if (!focus.length || tech.length < count) tech.push(...GENERIC_TECH);
+  if (!focus.length || tech.length < count) tech.push(...(it ? GENERIC_TECH : roleQuestions(role)));
   const pickType = (b: Bank) => (mode === "both" ? true : mode === "quiz" ? b.type === "mcq" : b.type === "open");
-  const techPool = shuffle(tech.filter(pickType));
-  const behPool = shuffle(BEHAVIORAL.filter(pickType));
+  // roleQuestions is already shuffled, with the best matches first.
+  const techPool = it ? shuffle(tech.filter(pickType)) : tech.filter(pickType);
+  const behPool = shuffle((it ? BEHAVIORAL : ROLE_BEHAVIORAL).filter(pickType));
   const wantTech = kinds.includes("technical");
   const wantBeh = kinds.includes("behavioral");
   if (!wantTech && !wantBeh) return [];

@@ -79,6 +79,7 @@ import { cn } from "@/lib/utils";
 
 /** shadcn Button with motion gestures (press feedback on primary actions). */
 const MotionButton = motion.create(Button);
+import { isITRole } from "@/lib/roles";
 import { Hero, SAMPLE_RESUME, SessionPreview } from "./Landing";
 import VoiceInterview from "./VoiceInterview";
 import { ThemeToggle } from "./ThemeToggle";
@@ -304,7 +305,7 @@ export default function InterviewApp() {
       const data = await post<{ questions: Question[]; source: string; reason?: string; aiError?: AIProblem | null; note?: string }>("/api/questions", {
         profile,
         resumeText,
-        options,
+        options: optionsForRole(options),
       });
       if (!data.questions.length) throw new Error("No questions could be generated for these settings. Try adding another question type.");
       setQuestions(data.questions);
@@ -449,7 +450,6 @@ export default function InterviewApp() {
         </AnimatePresence>
       </main>
 
-      <footer className="px-4 py-6 text-center text-xs text-muted-foreground print:hidden">
       {/* The button that started the work announces it, so this is only visual. */}
       {busy && (
         <div className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex justify-center px-4" aria-hidden="true">
@@ -459,6 +459,7 @@ export default function InterviewApp() {
         </div>
       )}
 
+      <footer className="px-4 py-6 text-center text-xs text-muted-foreground print:hidden">
         Your resume is processed only to generate questions and is not stored. Finished reports are kept in this browser only.
       </footer>
     </div>
@@ -860,20 +861,23 @@ const KINDS: { value: QuestionKind; label: string; hint: string; icon: typeof Ne
   { value: "coding", label: "Coding", hint: "Write code and run tests", icon: CodeXml },
 ];
 
-function KindPicker({ value, onChange }: { value: QuestionKind[]; onChange: (v: QuestionKind[]) => void }) {
+/** `it`: the target role is an IT role. Otherwise Coding is disabled and Technical means job knowledge. */
+function KindPicker({ value, onChange, it }: { value: QuestionKind[]; onChange: (v: QuestionKind[]) => void; it: boolean }) {
   const toggle = (k: QuestionKind) =>
     onChange(value.includes(k) ? value.filter((x) => x !== k) : KINDS.map((x) => x.value).filter((x) => x === k || value.includes(x)));
   return (
     <fieldset>
       <legend className="label">Question types</legend>
-      <p className="hint mt-0! mb-2.5">Pick one or more. Choose only Coding for a pure coding round.</p>
+      <p className="hint mt-0! mb-2.5">{it ? "Pick one or more. Choose only Coding for a pure coding round." : "Pick one or more. Questions are matched to your target role."}</p>
       <div className="grid gap-2 sm:grid-cols-3">
         {KINDS.map((k) => {
           const on = value.includes(k.value);
           const Icon = k.icon;
+          const off = k.value === "coding" && !it;
+          const hint = off ? "Only for IT roles" : k.value === "technical" && !it ? "Job knowledge and real work situations" : k.hint;
           return (
-            <label key={k.value} className={choiceCard(on, "items-start sm:flex-col sm:gap-2.5 sm:p-4")}>
-              <input type="checkbox" className="sr-only" checked={on} onChange={() => toggle(k.value)} />
+            <label key={k.value} className={cn(choiceCard(on, "items-start sm:flex-col sm:gap-2.5 sm:p-4"), off && "cursor-not-allowed opacity-55")}>
+              <input type="checkbox" className="sr-only" checked={on} disabled={off} onChange={() => toggle(k.value)} />
               <span className="flex shrink-0 items-center justify-between sm:w-full">
                 <span
                   aria-hidden="true"
@@ -888,7 +892,7 @@ function KindPicker({ value, onChange }: { value: QuestionKind[]; onChange: (v: 
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">{k.label}</span>
-                <span className="block text-xs text-muted-foreground">{k.hint}</span>
+                <span className="block text-xs text-muted-foreground">{hint}</span>
               </span>
               <CheckBox on={on} className="mt-0.5 sm:hidden" />
             </label>
@@ -910,7 +914,7 @@ const chip = (on: boolean) =>
     on ? "border-brand/40 bg-brand-soft font-medium text-brand" : "border-border bg-surface text-fg hover:border-fg/25 hover:bg-surface-2",
   );
 
-function FocusPicker({ skills, value, onChange }: { skills: string[]; value: string[]; onChange: (v: string[]) => void }) {
+function FocusPicker({ it, skills, value, onChange }: { it: boolean; skills: string[]; value: string[]; onChange: (v: string[]) => void }) {
   const [custom, setCustom] = useState("");
   const [showAll, setShowAll] = useState(false);
   const all = [...skills, ...value.filter((v) => !skills.includes(v))];
@@ -927,7 +931,7 @@ function FocusPicker({ skills, value, onChange }: { skills: string[]; value: str
     <fieldset>
       <legend className="label">What do you want to practice?</legend>
       <p className="hint mt-0! mb-2.5">
-        {value.length ? `Focused on ${value.length} skill${value.length > 1 ? "s" : ""}.` : "All resume skills. Tap to focus on specific languages or tools."}
+        {value.length ? `Focused on ${value.length} skill${value.length > 1 ? "s" : ""}.` : it ? "All resume skills. Tap to focus on specific languages or tools." : "Everything the role needs. Tap or add a skill to focus on it."}
       </p>
       <div className="relative flex flex-wrap gap-2">
         <motion.button
@@ -981,13 +985,13 @@ function FocusPicker({ skills, value, onChange }: { skills: string[]; value: str
       </div>
       <div className="mt-3 flex gap-2">
         <label htmlFor="custom-skill" className="sr-only">
-          Add a language or skill
+          {it ? "Add a language or skill" : "Add a skill"}
         </label>
         <input
           id="custom-skill"
           className="field"
           autoComplete="off"
-          placeholder="Add another, e.g. Python, Go, SQL"
+          placeholder={it ? "Add another, e.g. Python, Go, SQL" : "Add a skill, e.g. Customer service, Bookkeeping"}
           value={custom}
           onChange={(e) => setCustom(e.target.value)}
           onKeyDown={(e) => {
@@ -1146,6 +1150,11 @@ function ResumeSummary({ profile, className }: { profile: Profile; className?: s
   );
 }
 
+/** The setup as it applies to the target role: no coding challenges outside IT. */
+function optionsForRole(o: SetupOptions): SetupOptions {
+  return isITRole(o.role) ? o : { ...o, kinds: o.kinds.filter((k) => k !== "coding") };
+}
+
 function SetupStep(props: {
   profile: Profile;
   options: SetupOptions;
@@ -1153,8 +1162,12 @@ function SetupStep(props: {
   busy: boolean;
   onStart: () => void;
 }) {
-  const { profile, options, setOptions, busy, onStart } = props;
-  const set = <K extends keyof SetupOptions>(k: K, v: SetupOptions[K]) => setOptions({ ...options, [k]: v });
+  const { profile, setOptions, busy, onStart } = props;
+  const it = isITRole(props.options.role);
+  // What this role allows. Edits go to the user's own options, so Coding comes back if the role changes back to IT.
+  const options = optionsForRole(props.options);
+  const set = <K extends keyof SetupOptions>(k: K, v: SetupOptions[K]) => setOptions({ ...props.options, [k]: v });
+  const setKinds = (v: QuestionKind[]) => set("kinds", !it && props.options.kinds.includes("coding") ? [...v, "coding"] : v);
   const has = (k: QuestionKind) => options.kinds.includes(k);
   const hasQuestions = has("technical") || has("behavioral");
   const needsFocus = has("technical") || has("coding");
@@ -1215,8 +1228,9 @@ function SetupStep(props: {
       }}
     >
       <motion.div className="min-w-0 space-y-4 lg:col-span-7 xl:col-span-8" variants={staggerContainer(0.05)} initial="hidden" animate="show">
-        <div className="pb-1">
+        <div className="flex items-center justify-between gap-3 pb-1">
           <h1 className="font-display text-3xl leading-tight font-semibold tracking-[-0.02em] sm:text-4xl">Set up your interview</h1>
+          <Mascot pose="notes" className="size-20 sm:size-24" />
         </div>
 
         <ResumeSummary profile={profile} className="card lg:hidden" />
@@ -1230,10 +1244,9 @@ function SetupStep(props: {
           </div>
           <Segmented<Level> legend="Level" value={options.level} onChange={(v) => set("level", v)} options={LEVELS} />
         </SetupSection>
-          <Mascot pose="notes" className="size-20 sm:size-24" />
 
         <SetupSection n={num("mix")} id="setup-mix" title="Question mix" description="The kinds of questions, and how you answer them.">
-          <KindPicker value={options.kinds} onChange={(v) => set("kinds", v)} />
+          <KindPicker value={options.kinds} onChange={setKinds} it={it} />
           <Reveal show={hasQuestions}>
             <Segmented<Mode>
               legend="Answer format"
@@ -1249,8 +1262,8 @@ function SetupStep(props: {
         </SetupSection>
 
         {needsFocus && (
-          <SetupSection n={num("skills")} id="setup-skills" title="Skills focus" description="Aim technical and coding questions at specific skills.">
-            <FocusPicker skills={profile.skills} value={options.focusSkills} onChange={(v) => set("focusSkills", v)} />
+          <SetupSection n={num("skills")} id="setup-skills" title="Skills focus" description={it ? "Aim technical and coding questions at specific skills." : "Aim job-knowledge questions at specific skills."}>
+            <FocusPicker it={it} skills={profile.skills} value={options.focusSkills} onChange={(v) => set("focusSkills", v)} />
 
             <Reveal show={canPlan}>
               <label className={choiceCard(options.perSkill, "items-start")}>
@@ -1258,14 +1271,14 @@ function SetupStep(props: {
                 <CheckBox on={options.perSkill} className="mt-0.5" />
                 <span className="text-sm">
                   <span className="font-medium">Set a count for each skill</span>
-                  <span className="block text-xs text-muted-foreground">For example 10 React and 3 TypeScript. Your report then shows a score for each skill.</span>
+                  <span className="block text-xs text-muted-foreground">{it ? "For example 10 React and 3 TypeScript. " : ""}Your report then shows a score for each skill.</span>
                 </span>
               </label>
             </Reveal>
 
             <Reveal show={planOn}>
               <div>
-                <SkillCounts options={options} setOptions={setOptions} />
+                <SkillCounts options={props.options} setOptions={setOptions} />
                 {bigSetHint}
               </div>
             </Reveal>
@@ -1319,7 +1332,7 @@ function SetupStep(props: {
                   </option>
                 ))}
               </NativeSelect>
-              <span className="hint">When time runs out, your answer is submitted automatically. Coding challenges get 3× this time.</span>
+              <span className="hint">When time runs out, your answer is submitted automatically.{has("coding") && " Coding challenges get 3× this time."}</span>
             </div>
           </div>
 
@@ -2132,6 +2145,7 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
           <div className="mt-4">
             <ScoreRing pct={pct} />
           </div>
+          <Mascot pose={pct >= 75 ? "cheer" : pct >= 50 ? "wave" : "notes"} className="mx-auto mt-3 size-24" />
           <p className={`mt-3 text-xl font-bold tracking-tight ${verdictTone}`}>{verdict}</p>
           <p className="mt-1 text-sm text-muted-foreground">
             {results.length} question{results.length === 1 ? "" : "s"} answered
@@ -2145,7 +2159,6 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
                     <>
                       {avg(rs).toFixed(1)}
                       <span className="text-sm font-normal text-muted-foreground">/5</span>
-          <Mascot pose={pct >= 75 ? "cheer" : pct >= 50 ? "wave" : "notes"} className="mx-auto mt-3 size-24" />
                     </>
                   ) : (
                     <span className="text-sm font-normal">Not asked</span>
@@ -2404,6 +2417,7 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
       <div className="space-y-5">
         {header}
         <div className="card text-center">
+          <Mascot pose="notes" className="mx-auto mb-2" />
           <p className="font-medium">No saved interviews yet</p>
           <p className="mt-1 text-sm text-muted-foreground">Finish an interview and its report shows up here, so you can track your progress.</p>
         </div>
@@ -2417,7 +2431,6 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
   const trend = list.slice(0, 12).reverse(); // oldest → newest
 
   return (
-          <Mascot pose="notes" className="mx-auto mb-2" />
     <div className="space-y-5">
       {header}
 
@@ -2764,6 +2777,7 @@ function SharedView({ target, onLeave }: { target: ShareTarget; onLeave: () => v
   if (gone)
     return (
       <div className="card space-y-3 text-center">
+        <Mascot pose="oops" className="mx-auto" />
         <p className="text-lg font-semibold">This report isn&apos;t available</p>
         <p className="text-sm text-muted-foreground">{gone}</p>
         {leave}
@@ -2777,7 +2791,6 @@ function SharedView({ target, onLeave }: { target: ShareTarget; onLeave: () => v
         onSubmit={(e) => {
           e.preventDefault();
           void submit();
-        <Mascot pose="oops" className="mx-auto" />
         }}
       >
         <div className="text-center">
