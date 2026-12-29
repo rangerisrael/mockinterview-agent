@@ -2,6 +2,7 @@
 
 import { motion } from "framer-motion";
 import { ClipboardCheck, FileText, Lightbulb, Timer } from "lucide-react";
+import { MascotSays } from "@/components/Mascot";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -52,6 +53,9 @@ const TRUST = [
 export function Hero() {
   return (
     <motion.div variants={heroContainer} initial="hidden" animate="show" className="space-y-5">
+      <motion.div variants={heroItem}>
+        <MascotSays pose="wave">Hi, I&apos;m Mate! Ready to practice?</MascotSays>
+      </motion.div>
       <motion.h1
         variants={heroItem}
         className="font-display text-[2.35rem] font-semibold leading-[1.05] tracking-[-0.025em] text-fg sm:text-5xl lg:text-[3.5rem]"

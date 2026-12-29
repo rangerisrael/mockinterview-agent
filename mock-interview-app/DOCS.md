@@ -150,6 +150,26 @@ Two storage modes, picked automatically:
 | `DELETE /api/share/[id]` | Revoke (owner only) |
 
 ## Structure
+## Visitor tracking
+
+Counts visitors per day. Open `/admin` and enter `ADMIN_PASSWORD` to open the admin dashboard: devices today, over 7 and over 30 days, interviews saved online, and a chart and table per day. Select a day for its visit log: device, IP hash, browser, first and last seen.
+
+- **Setup:** needs `MONGODB_URI`, `VISIT_SECRET` (hashes IPs) and `ADMIN_PASSWORD` (opens the page). Without them, nothing is recorded. `VISIT_TIMEZONE` sets when a day starts (default `Asia/Manila`).
+- **Stored:** the `visits` collection has one record per device per day: random device id (`localStorage["mock-interview.visitor"]`), keyed hash of the IP, browser user agent, page loads, first and last seen. Records are deleted after 90 days. The device id is separate from the history owner key, so visits aren't linked to interviews.
+- **Limits:** a "device" is one browser; clearing site data or using a private window counts as a new one. `POST /api/visit` is public, so counts can be inflated. Changing `VISIT_SECRET` makes known IPs look new.
+
+| Route | Purpose |
+|---|---|
+| `POST /api/visit` | `{ device }`: records a page load |
+| `GET /api/admin/visitors` | Daily counts; needs the `x-admin-password` header |
+| `GET /api/admin/visitors?day=YYYY-MM-DD` | That day's visit log (newest 500 devices); same header |
+
+## Brand
+
+- **Logo:** `LogoMark` in `components/Logo.tsx`, a 3D speech bubble with a raised M that follows the theme colour. `app/icon.svg`, `app/apple-icon.png` and `app/favicon.ico` are the same drawing in blue; update them if the logo changes.
+- **Mascot:** Mate, in `components/Mascot.tsx`. An SVG with six poses: `wave`, `think`, `cheer`, `notes`, `oops`, `guard`. It is hidden from screen readers and in print, and stays still when the OS asks for reduced motion.
+- Internal names (`mock-interview.*` storage keys, the `mock-interview` database, the package and folder) keep the old name so nobody loses saved data.
+
 
 | Path | Purpose |
 |---|---|

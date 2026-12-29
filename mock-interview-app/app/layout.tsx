@@ -26,8 +26,8 @@ const spaceMono = Space_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Mock Interview",
-  description: "Resume-based mock interview with technical and behavioral questions",
+  title: { default: "MockMate", template: "%s | MockMate" },
+  description: "MockMate: resume-based mock interviews with technical and behavioral questions",
 };
 
 export const viewport: Viewport = {

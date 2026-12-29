@@ -338,3 +338,73 @@
     color: #000;
   }
 }
+
+/* Mascot (components/Mascot.tsx). */
+:root {
+  --mascot-headset: #0f1e3d;
+}
+:root[data-theme="dark"] {
+  --mascot-headset: #dfe7e1;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --mascot-headset: #dfe7e1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mascot-float {
+    animation: mascot-float 3.6s ease-in-out infinite;
+  }
+  .mascot-blink {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: mascot-blink 4.8s infinite;
+  }
+  .mascot-wave {
+    transform-origin: 121px 98px;
+    animation: mascot-wave 3.6s ease-in-out infinite;
+  }
+  .mascot-dots > * {
+    animation: mascot-dots 1.5s ease-in-out infinite;
+  }
+  .mascot-dots > :nth-child(2) {
+    animation-delay: 0.2s;
+  }
+  .mascot-dots > :nth-child(3) {
+    animation-delay: 0.4s;
+  }
+}
+@keyframes mascot-float {
+  50% {
+    transform: translateY(-4px);
+  }
+}
+@keyframes mascot-blink {
+  0%,
+  94%,
+  100% {
+    transform: scaleY(1);
+  }
+  97% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes mascot-wave {
+  0%,
+  40%,
+  100% {
+    transform: rotate(0);
+  }
+  10%,
+  30% {
+    transform: rotate(12deg);
+  }
+  20% {
+    transform: rotate(-6deg);
+  }
+}
+@keyframes mascot-dots {
+  50% {
+    opacity: 0.25;
+  }
+}

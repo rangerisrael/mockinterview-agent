@@ -59,7 +59,6 @@ import {
   HistoryIcon,
   KeyRound,
   MessageCircle,
-  MessagesSquare,
   Minus,
   Network,
   Plus,
@@ -69,6 +68,8 @@ import {
   ListChecks,
   X,
 } from "lucide-react";
+import { LogoMark } from "@/components/Logo";
+import { Mascot, MascotSays } from "@/components/Mascot";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CheckBox, RadioDot, choiceCard } from "@/components/ui/choice";
@@ -337,13 +338,8 @@ export default function InterviewApp() {
       <header className="sticky top-0 z-40 border-b border-glass-border bg-glass shadow-[var(--glass-highlight)] backdrop-blur-xl backdrop-saturate-150 print:hidden">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-brand text-on-brand shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_1px_2px_rgb(0_0_0/0.12)]"
-              aria-hidden="true"
-            >
-              <MessagesSquare className="size-[18px]" strokeWidth={2.25} />
-            </span>
-            <span className="hidden font-display text-[17px] font-semibold tracking-tight min-[420px]:inline sm:text-lg">Mock Interview</span>
+            <LogoMark />
+            <span className="hidden font-display text-[17px] font-semibold tracking-tight min-[420px]:inline sm:text-lg">MockMate</span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <AISettingsButton />
@@ -454,6 +450,15 @@ export default function InterviewApp() {
       </main>
 
       <footer className="px-4 py-6 text-center text-xs text-muted-foreground print:hidden">
+      {/* The button that started the work announces it, so this is only visual. */}
+      {busy && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex justify-center px-4" aria-hidden="true">
+          <MascotSays pose="think" className="glass rounded-2xl bg-surface! p-3">
+            {step === "upload" ? "Reading your resume…" : "Writing your questions…"}
+          </MascotSays>
+        </div>
+      )}
+
         Your resume is processed only to generate questions and is not stored. Finished reports are kept in this browser only.
       </footer>
     </div>
@@ -1225,6 +1230,7 @@ function SetupStep(props: {
           </div>
           <Segmented<Level> legend="Level" value={options.level} onChange={(v) => set("level", v)} options={LEVELS} />
         </SetupSection>
+          <Mascot pose="notes" className="size-20 sm:size-24" />
 
         <SetupSection n={num("mix")} id="setup-mix" title="Question mix" description="The kinds of questions, and how you answer them.">
           <KindPicker value={options.kinds} onChange={(v) => set("kinds", v)} />
@@ -2139,6 +2145,7 @@ function ReportStep({ results, actions }: { results: Result[]; actions: ReactNod
                     <>
                       {avg(rs).toFixed(1)}
                       <span className="text-sm font-normal text-muted-foreground">/5</span>
+          <Mascot pose={pct >= 75 ? "cheer" : pct >= 50 ? "wave" : "notes"} className="mx-auto mt-3 size-24" />
                     </>
                   ) : (
                     <span className="text-sm font-normal">Not asked</span>
@@ -2410,6 +2417,7 @@ function HistoryStep({ onOpen, onClose }: { onOpen: (e: HistoryEntry) => void; o
   const trend = list.slice(0, 12).reverse(); // oldest → newest
 
   return (
+          <Mascot pose="notes" className="mx-auto mb-2" />
     <div className="space-y-5">
       {header}
 
@@ -2681,7 +2689,7 @@ function ShareDialog({ share, onClose }: { share: CreatedShare; onClose: () => v
               <button
                 type="button"
                 className="btn-secondary shrink-0 px-3!"
-                onClick={() => navigator.share({ title: "Mock interview report", url: share.url }).catch(() => {})}
+                onClick={() => navigator.share({ title: "MockMate interview report", url: share.url }).catch(() => {})}
               >
                 <ShareIcon />
                 <span className="sr-only sm:not-sr-only">Send</span>
@@ -2769,15 +2777,11 @@ function SharedView({ target, onLeave }: { target: ShareTarget; onLeave: () => v
         onSubmit={(e) => {
           e.preventDefault();
           void submit();
+        <Mascot pose="oops" className="mx-auto" />
         }}
       >
         <div className="text-center">
-          <span className="mx-auto grid size-12 place-items-center rounded-full bg-brand/10 text-brand" aria-hidden="true">
-            <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="4" y="11" width="16" height="10" rx="2" />
-              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-            </svg>
-          </span>
+          <Mascot pose="guard" className="mx-auto" />
           <h1 className="mt-3 text-xl font-bold">A protected interview report</h1>
           <p className="mt-1 text-sm text-muted-foreground">Enter the access code the person who shared it gave you.</p>
         </div>
