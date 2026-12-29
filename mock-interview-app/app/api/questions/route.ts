@@ -4,8 +4,9 @@ import { aiFor, type AI } from "@/lib/ai";
 import { fallbackCoding, fallbackQuestions } from "@/lib/fallback";
 import { MAX_QUESTIONS, skillPlan, type PlanPart } from "@/lib/plan";
 import { modernRule } from "@/lib/modern";
+import { isITRole } from "@/lib/roles";
 import type { AIProblem } from "@/lib/aiErrors";
-import type { Profile, Question, SetupOptions } from "@/lib/types";
+import type { Profile, Question, QuestionKind, SetupOptions } from "@/lib/types";
 
 // Models vary casing/labels/shapes, so normalize instead of rejecting.
 const optionalString = z.unknown().transform((v) => (typeof v === "string" && v.trim() ? v : undefined)).optional();
@@ -150,7 +151,8 @@ async function aiQuestionsOnce(ai: AI, profile: Profile, resumeText: string, opt
   const n = Math.ceil(count / BATCH);
   if (n === 1) return aiQuestionBatch(ai, profile, resumeText, options, count, null, avoid);
   const sizes = Array.from({ length: n }, (_, k) => Math.floor(count / n) + (k < count % n ? 1 : 0));
-  const skills = options.focusSkills.length ? options.focusSkills : profile.skills.slice(0, 12);
+  // Outside IT the resume may be about another field, so only skills the user chose lead a batch.
+  const skills = options.focusSkills.length ? options.focusSkills : isITRole(options.role) ? profile.skills.slice(0, 12) : [];
   const parts: Part[] = sizes.map((_, k) => ({
     index: k + 1,
     of: n,
@@ -216,7 +218,7 @@ async function perSkillQuestions(ai: AI, profile: Profile, resumeText: string, o
     const got = fresh((r.status === "fulfilled" ? r.value : []).map((q) => ({ ...q, category: kindOf(p) }))).slice(0, p.count);
     fromAI += got.length;
     if (got.length < p.count) {
-      const extra = fresh(fallbackQuestions(profile, options.mode, p.count, p.skill ? [p.skill] : [], [kindOf(p)])).slice(0, p.count - got.length);
+      const extra = fresh(fallbackQuestions(options.role, profile, options.mode, p.count, p.skill ? [p.skill] : [], [kindOf(p)])).slice(0, p.count - got.length);
       fromBank += extra.length;
       got.push(...extra);
     }
@@ -247,6 +249,7 @@ async function aiQuestionBatch(
   part: Part | null,
   avoid: string[] = [],
 ): Promise<Question[]> {
+  const it = isITRole(options.role);
   const typeRule =
     options.mode === "quiz"
       ? "All questions must be type 'mcq' (4 options, exactly one correct, answerIndex 0-3, with explanation), except behavioral ones may be 'mcq' situational judgment."
@@ -255,13 +258,17 @@ async function aiQuestionBatch(
         : "Mix roughly 50% 'mcq' (4 options, answerIndex, explanation) and 50% 'open' (with keyPoints).";
   const focus = options.focusSkills.length
     ? `FOCUS: the candidate wants to practice ONLY these skills/languages: ${options.focusSkills.join(", ")}. Every technical question must be about one of them, even if the resume never mentions it; spread questions across them evenly and set 'topic' to exactly that skill name. Do NOT ask about any other technology from the resume (use the resume only to judge the candidate's level).`
-    : "Cover the candidate's strongest resume skills.";
+    : `Cover the skills a ${options.role} needs, starting with the ones on the resume. Skip resume skills that have nothing to do with this role.`;
+  const roleRule = it
+    ? ""
+    : `\nROLE: this is NOT an IT or software job. 'technical' here means job knowledge: the methods, tools, regulations, safety, calculations and day-to-day situations of a ${options.role}. Do not ask about programming, code, software architecture, databases or IT infrastructure, even if the resume mentions them, and never set 'code'. If the resume is from another field, ask what this role needs and use the resume only for level and transferable experience.`;
+  const technicalMix = it ? "incl. one scenario/system-design style and, if mcq is allowed, one code snippet in 'code'" : "job knowledge, incl. one realistic on-the-job scenario";
   const kinds = options.kinds;
   const mix =
     kinds.includes("technical") && kinds.includes("behavioral")
-      ? "about 70% technical (incl. one scenario/system-design style and, if mcq is allowed, one code snippet in 'code') and 30% behavioral"
+      ? `about 70% technical (${technicalMix}) and 30% behavioral`
       : kinds.includes("technical")
-        ? "ALL technical (category 'technical'; incl. one scenario/system-design style and, if mcq is allowed, one code snippet in 'code'), no behavioral questions"
+        ? `ALL technical (category 'technical'; ${technicalMix}), no behavioral questions`
         : "ALL behavioral (category 'behavioral'), no technical questions";
   const partRule = part
     ? `\nThis is part ${part.index} of ${part.of} of a longer interview written in parallel. Make every question in this part ${part.band} difficulty.` +
@@ -277,8 +284,8 @@ async function aiQuestionBatch(
         .join("\n")}`
     : "";
   const data = await ai.askJson(
-    "You are a senior technical interviewer writing a professional mock interview. Tailor every question to the candidate's real resume skills and the target role, unless a FOCUS list is given: then technical questions cover only the FOCUS skills. Behavioral 'open' questions use STAR framing and their keyPoints are: situation, task, specific action, measurable result, lesson learned. Never invent facts about the candidate.",
-    `Candidate profile: ${JSON.stringify(profile)}\n\nResume excerpt:\n${resumeText.slice(0, 6000)}\n\nTarget role: ${options.role}\nLevel: ${options.level}\nJob description: ${options.jobDescription || "(none)"}\n${focus}\n${modernRule(options.focusSkills.length ? options.focusSkills : profile.skills)}\n\nWrite exactly ${count} questions: ${mix}.${order} ${typeRule}${partRule}${avoidRule}\nReturn {"questions":[{type,category,topic,difficulty,prompt,code?,options?,answerIndex?,explanation?,keyPoints?}]}`,
+    `You are a senior ${it ? "technical interviewer" : "interviewer who hires for the target role"} writing a professional mock interview. Every question must be one a real interviewer would ask for the target role; use the candidate's resume to make it personal, unless a FOCUS list is given: then technical questions cover only the FOCUS skills. Behavioral 'open' questions use STAR framing and their keyPoints are: situation, task, specific action, measurable result, lesson learned. Never invent facts about the candidate.`,
+    `Candidate profile: ${JSON.stringify(profile)}\n\nResume excerpt:\n${resumeText.slice(0, 6000)}\n\nTarget role: ${options.role}\nLevel: ${options.level}\nJob description: ${options.jobDescription || "(none)"}\n${focus}${roleRule}${it ? `\n${modernRule(options.focusSkills.length ? options.focusSkills : profile.skills)}` : ""}\n\nWrite exactly ${count} questions: ${mix}.${order} ${typeRule}${partRule}${avoidRule}\nReturn {"questions":[{type,category,topic,difficulty,prompt,code?,options?,answerIndex?,explanation?,keyPoints?}]}`,
     Schema,
     8000,
   );
@@ -373,8 +380,11 @@ export async function POST(req: Request) {
   };
   options.focusSkills = (options.focusSkills ?? []).slice(0, 12);
   const count = Math.min(Math.max(options.count || 10, 3), MAX_QUESTIONS);
-  const kinds = options.kinds?.length ? options.kinds : (["technical", "behavioral", "coding"] as const);
-  options.kinds = [...kinds];
+  const asked: QuestionKind[] = options.kinds?.length ? options.kinds : ["technical", "behavioral", "coding"];
+  // Coding challenges are only for IT roles; the setup screen disables them too.
+  const allowed = isITRole(options.role) ? asked : asked.filter((k) => k !== "coding");
+  const kinds: QuestionKind[] = allowed.length ? allowed : ["technical", "behavioral"];
+  options.kinds = kinds;
   const wantsQuestions = kinds.includes("technical") || kinds.includes("behavioral");
   const codingCount = kinds.includes("coding") ? Math.min(Math.max(options.codingCount || 1, 1), 5) : 0;
   const reasons: string[] = [];
@@ -402,7 +412,7 @@ export async function POST(req: Request) {
     const aiCoded = c.status === "fulfilled" && c.value?.length ? c.value : null;
     if (codingCount && ai.available && !aiCoded) fail("Coding challenges", c.status === "rejected" ? c.reason : "none returned");
     return respond(
-      done?.questions ?? fallbackQuestions(profile, options.mode, count, options.focusSkills, options.kinds),
+      done?.questions ?? fallbackQuestions(options.role, profile, options.mode, count, options.focusSkills, options.kinds),
       codingCount ? (aiCoded ?? fallbackCoding(options.focusSkills, codingCount)) : [],
       !done?.usedAI || (codingCount > 0 && !aiCoded),
       reasons,
@@ -429,11 +439,11 @@ export async function POST(req: Request) {
   // A large set can come back short if a batch failed: top it up from the offline bank.
   if (questions && wantsQuestions && questions.length < count) {
     const have = new Set(questions.map((q) => q.prompt));
-    const extra = fallbackQuestions(profile, options.mode, count - questions.length, options.focusSkills, options.kinds).filter((q) => !have.has(q.prompt));
+    const extra = fallbackQuestions(options.role, profile, options.mode, count - questions.length, options.focusSkills, options.kinds).filter((q) => !have.has(q.prompt));
     note = `The AI wrote ${questions.length} of ${count} questions${extra.length ? `; ${extra.length} more ${extra.length === 1 ? "comes" : "come"} from the offline bank` : ""}.`;
     questions = [...questions, ...extra].map((q, i) => ({ ...q, id: `q${i + 1}` }));
   }
-  questions ??= fallbackQuestions(profile, options.mode, count, options.focusSkills, options.kinds);
+  questions ??= fallbackQuestions(options.role, profile, options.mode, count, options.focusSkills, options.kinds);
   coding ??= fallbackCoding(options.focusSkills, codingCount);
   return respond(questions, coding, usedFallback, reasons, note, ai.problem);
 }

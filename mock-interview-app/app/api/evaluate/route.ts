@@ -4,6 +4,7 @@ import { aiFor } from "@/lib/ai";
 import { fallbackEvaluate, fallbackEvaluateCoding } from "@/lib/fallback";
 import type { Background, Question } from "@/lib/types";
 import { modernRule } from "@/lib/modern";
+import { isITRole } from "@/lib/roles";
 
 const EvalSchema = z.object({
   score: z.number().min(0).max(5),
@@ -75,7 +76,7 @@ export async function POST(req: Request) {
   }
 
   const context = `Role: ${role} (${level})\nCandidate background: ${describe(background)}\nCategory: ${question.category}\nQuestion: ${question.prompt}\nKey points a strong answer includes: ${(question.keyPoints ?? []).join("; ")}` +
-    (question.category === "technical" ? `\n${modernRule([question.skill, question.topic].filter((x): x is string => !!x))} When scoring, accept a correct older approach but point to the current one.` : "");
+    (question.category !== "technical" ? "" : !isITRole(role) ? "\nThis is not an IT role: judge job knowledge and sound practice for this role, not software skills." : `\n${modernRule([question.skill, question.topic].filter((x): x is string => !!x))} When scoring, accept a correct older approach but point to the current one.`);
   const voice = question.category === "behavioral" ? BEHAVIORAL_VOICE : TECHNICAL_VOICE;
 
   if (ai.available && !answer.trim()) {

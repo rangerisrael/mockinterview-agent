@@ -68,7 +68,7 @@ ${resumeText.slice(0, 4000)}
 HOW TO RUN IT:
 - Start: greet them, introduce yourself in one sentence, say the call takes about ${setup.minutes} minutes, then ask them to introduce themselves.
 - Ask ONE question at a time and keep each turn short (1-3 sentences). Then stop and listen.
-- Base questions on their real experience: projects, skills and roles from the resume, mixing technical and behavioral questions suited to the level.
+- Base questions on their real experience: projects, skills and roles from the resume, mixing job-knowledge and behavioral questions suited to the target role and level. Ask about software or programming only if the target role is an IT role.
 - Follow up naturally on what they say: ask for specifics, numbers, trade-offs, or "what would you do differently?". Acknowledge answers briefly ("Got it", "That makes sense") without grading them out loud.
 - If they go quiet or seem stuck, rephrase the question more simply. If they ask you to repeat, repeat.
 - Do not give feedback or scores during the call; that comes in the written report afterwards.

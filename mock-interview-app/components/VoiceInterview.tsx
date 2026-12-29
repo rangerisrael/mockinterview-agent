@@ -14,6 +14,7 @@ import { speechActivity } from "@/lib/speech";
 import { ACCENTS, DURATIONS, speechStats, type TranscriptLine, type VoiceFeedback, type VoiceSetup } from "@/lib/voice";
 import type { AIProblem } from "@/lib/aiErrors";
 import type { Profile } from "@/lib/types";
+import { Mascot } from "@/components/Mascot";
 import { RadioDot, choiceCard } from "@/components/ui/choice";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
@@ -123,7 +124,10 @@ function VoiceSetupView({
           <button type="button" className="min-h-11 text-sm font-medium text-brand" onClick={onBack}>
             ‹ Back
           </button>
-          <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">Live voice conversation</h1>
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">Live voice conversation</h1>
+            <Mascot pose="wave" className="size-20 sm:size-24" />
+          </div>
           <p className="mt-1 max-w-prose text-muted-foreground">
             Talk with an AI interviewer like a real call. They ask about your resume, listen to your spoken answers and follow up naturally. You get written feedback when you hang up.
           </p>
@@ -660,7 +664,7 @@ function VoiceReport({
           </h1>
           {!feedback && !failed ? (
             <div className="py-8" role="status">
-              <span className="mx-auto block size-8 animate-spin rounded-full border-2 border-brand/30 border-t-brand" aria-hidden="true" />
+              <Mascot pose="think" className="mx-auto" />
               <p className="mt-3 text-sm text-muted-foreground">Reviewing your conversation…</p>
             </div>
           ) : feedback?.source === "ai" ? (
@@ -668,6 +672,7 @@ function VoiceReport({
               <p className={cn("mt-4 font-display text-5xl font-bold tabular-nums", tone(feedback.overall, 100))}>{feedback.overall}</p>
               <p className="text-xs text-muted-foreground">out of 100</p>
               <p className={cn("mt-2 text-lg font-bold", tone(feedback.overall, 100))}>{feedback.verdict}</p>
+              <Mascot pose={feedback.overall >= 75 ? "cheer" : feedback.overall >= 50 ? "wave" : "notes"} className="mx-auto mt-2 size-24" />
             </>
           ) : (
             <p className="mt-4 text-lg font-bold">{feedback?.verdict ?? "Practice complete"}</p>

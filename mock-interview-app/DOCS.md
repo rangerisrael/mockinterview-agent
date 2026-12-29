@@ -1,4 +1,4 @@
-# Mock Interview App
+# MockMate
 
 Next.js (App Router, TypeScript, Tailwind) app. Upload a resume, get a tailored mock interview/quiz with technical and behavioral questions, scored feedback, and a final report.
 
@@ -57,6 +57,7 @@ Free keys run out or hit per-minute limits often, so failures are sorted into ki
 
 ## Skill focus and coding challenges
 
+- **IT and other roles:** `isITRole` (`lib/roles.ts`) checks the target role title in the browser and on the server. Outside IT, Coding is disabled, "Technical" means job knowledge for that role, the AI is told not to ask software questions, and offline questions come from `lib/roleBank.ts` (healthcare, finance, sales and service, teaching, office, trades, hospitality, or any job). If a title is judged wrongly, add its words to `lib/roles.ts`.
 - **Question types:** Setup has a "Question types" multi-select: Technical, Behavioral, Coding (any combination, at least one). Only relevant settings appear: Answer format and question count for technical/behavioral, skill focus for technical/coding, exercise count (1-5) for coding. Choosing only Coding gives a pure coding round. A live summary shows the total number of items.
 - **Question count (3 to 50):** the choices are in `QUESTION_COUNTS` (`components/InterviewApp.tsx`), capped on the server by `MAX_QUESTIONS` (`app/api/questions/route.ts`). Up to 15 questions are written in one AI request. Larger sets are split into parallel batches of about 15 so each answer stays within the token limit. Each batch gets its own difficulty band (easy to hard), leads with different focus skills, and covers different behavioral themes, so the batches don't repeat each other. Near-duplicate prompts are removed.
 - **Getting the exact count:** models often write fewer questions than asked or return malformed items. Each question is checked on its own (`QuestionSchema` in the route), so one bad item no longer fails the whole answer. Broken items are repaired where possible: `answerIndex` given as "B", "B) …" or the option's text; `question`/`text` instead of `prompt`; missing `type`/`category`. A multiple-choice question without exactly 4 options and a valid answer is kept as a written question. If the answer is still short, `aiQuestions` asks again up to 2 more times (`TOP_UP_ROUNDS`) for just the missing ones, listing the questions it already has so they aren't repeated. If a batch fails or comes back short, the set is topped up from the offline bank and the session shows a note ("The AI wrote 35 of 50 questions; 10 more come from the offline bank"). The offline bank holds only about 20 technical and behavioral questions, so without an AI key large sets come back shorter; the setup screen says so when more than 20 is picked.
@@ -148,6 +149,30 @@ Two storage modes, picked automatically:
 | `GET /api/share/[id]` | `{ protected: true }` if the link exists (no report data) |
 | `POST /api/share/[id]` | `{ code }` → the report; 403 with `triesLeft`, 429 when locked |
 | `DELETE /api/share/[id]` | Revoke (owner only) |
+
+## Visitor tracking
+
+Counts visitors per day. Open `/admin` and enter `ADMIN_PASSWORD` to open the admin dashboard: devices today, over 7 and over 30 days, interviews saved online, and a chart and table per day. Select a day for its visit log: device, IP hash, browser, first and last seen.
+
+- **Setup:** needs `MONGODB_URI`, `VISIT_SECRET` (hashes IPs) and `ADMIN_PASSWORD` (opens the page). Without them, nothing is recorded. `VISIT_TIMEZONE` sets when a day starts (default `Asia/Manila`).
+- **Stored:** the `visits` collection has one record per device per day: random device id (`localStorage["mock-interview.visitor"]`), keyed hash of the IP, browser user agent, page loads, first and last seen. Records are deleted after 90 days. The device id is separate from the history owner key, so visits aren't linked to interviews.
+- **Limits:** a "device" is one browser; clearing site data or using a private window counts as a new one. `POST /api/visit` is public, so counts can be inflated. Changing `VISIT_SECRET` makes known IPs look new.
+
+| Route | Purpose |
+|---|---|
+| `POST /api/visit` | `{ device }`: records a page load |
+| `GET /api/admin/visitors` | Daily counts; needs the `x-admin-password` header |
+| `GET /api/admin/visitors?day=YYYY-MM-DD` | That day's visit log (newest 500 devices); same header |
+
+### Google Analytics
+
+`components/GoogleAnalytics.tsx` loads the tag for the stream in `lib/analytics.ts` on the deployed home page only: not on localhost, `/admin` or shared report links. Ad features are off, and no analytics cookies are set in the EEA, UK and Switzerland because the app has no consent banner. `/admin` links to the reports.
+
+## Brand
+
+- **Logo:** `LogoMark` in `components/Logo.tsx`, a 3D speech bubble with a raised M that follows the theme colour. `app/icon.svg`, `app/apple-icon.png` and `app/favicon.ico` are the same drawing in blue; update them if the logo changes.
+- **Mascot:** Mate, in `components/Mascot.tsx`. An SVG with six poses: `wave`, `think`, `cheer`, `notes`, `oops`, `guard`. It is hidden from screen readers and in print, and stays still when the OS asks for reduced motion.
+- Internal names (`mock-interview.*` storage keys, the `mock-interview` database, the package and folder) keep the old name so nobody loses saved data.
 
 ## Structure
 
