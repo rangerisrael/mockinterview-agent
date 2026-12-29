@@ -38,6 +38,22 @@ export interface ShareDoc {
   lockedUntil: Date | null;
 }
 
+/** One browser on one day. */
+export interface VisitDoc {
+  /** `day:device` */
+  _id: string;
+  /** YYYY-MM-DD in VISIT_TIMEZONE. */
+  day: string;
+  /** Random id kept in the visitor's localStorage. */
+  device: string;
+  /** Keyed hash of the IP address; the address itself is never stored. */
+  ip: string | null;
+  userAgent: string;
+  views: number;
+  firstSeen: Date;
+  lastSeen: Date;
+}
+
 export const MAX_TRIES = 10;
 export const LOCK_MINUTES = 15;
 
@@ -55,6 +71,8 @@ export function codeMatches(code: string, doc: Pick<ShareDoc, "codeHash" | "code
 export const MAX_ONLINE_ENTRIES = 100;
 /** Share links stop working after this many days (MongoDB TTL index). */
 export const SHARE_TTL_DAYS = 180;
+/** Visit records are deleted after this many days (MongoDB TTL index). */
+export const VISIT_TTL_DAYS = 90;
 
 export const onlineEnabled = () => !!process.env.MONGODB_URI;
 
@@ -69,6 +87,8 @@ async function connect(): Promise<Db> {
     db.collection<HistoryDoc>("history").createIndex({ owner: 1, createdAt: -1 }),
     db.collection<ShareDoc>("shares").createIndex({ createdAt: 1 }, { expireAfterSeconds: SHARE_TTL_DAYS * 86_400 }),
     db.collection<ShareDoc>("shares").createIndex({ owner: 1, createdAt: -1 }),
+    db.collection<VisitDoc>("visits").createIndex({ day: 1 }),
+    db.collection<VisitDoc>("visits").createIndex({ lastSeen: 1 }, { expireAfterSeconds: VISIT_TTL_DAYS * 86_400 }),
   ]);
   return db;
 }
@@ -83,6 +103,7 @@ async function db(): Promise<Db> {
 
 export const historyCol = async (): Promise<Collection<HistoryDoc>> => (await db()).collection<HistoryDoc>("history");
 export const sharesCol = async (): Promise<Collection<ShareDoc>> => (await db()).collection<ShareDoc>("shares");
+export const visitsCol = async (): Promise<Collection<VisitDoc>> => (await db()).collection<VisitDoc>("visits");
 
 /** The owner key from the request, hashed; null when it's missing or malformed. */
 export function ownerOf(req: Request): string | null {

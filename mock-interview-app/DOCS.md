@@ -1,4 +1,4 @@
-# Mock Interview App
+# MockMate
 
 Next.js (App Router, TypeScript, Tailwind) app. Upload a resume, get a tailored mock interview/quiz with technical and behavioral questions, scored feedback, and a final report.
 
@@ -150,7 +150,6 @@ Two storage modes, picked automatically:
 | `POST /api/share/[id]` | `{ code }` → the report; 403 with `triesLeft`, 429 when locked |
 | `DELETE /api/share/[id]` | Revoke (owner only) |
 
-## Structure
 ## Visitor tracking
 
 Counts visitors per day. Open `/admin` and enter `ADMIN_PASSWORD` to open the admin dashboard: devices today, over 7 and over 30 days, interviews saved online, and a chart and table per day. Select a day for its visit log: device, IP hash, browser, first and last seen.
@@ -171,6 +170,7 @@ Counts visitors per day. Open `/admin` and enter `ADMIN_PASSWORD` to open the ad
 - **Mascot:** Mate, in `components/Mascot.tsx`. An SVG with six poses: `wave`, `think`, `cheer`, `notes`, `oops`, `guard`. It is hidden from screen readers and in print, and stays still when the OS asks for reduced motion.
 - Internal names (`mock-interview.*` storage keys, the `mock-interview` database, the package and folder) keep the old name so nobody loses saved data.
 
+## Structure
 
 | Path | Purpose |
 |---|---|
