@@ -150,6 +150,10 @@ Two storage modes, picked automatically:
 | `POST /api/share/[id]` | `{ code }` → the report; 403 with `triesLeft`, 429 when locked |
 | `DELETE /api/share/[id]` | Revoke (owner only) |
 
+## Jobs from JobMate
+
+JobMate (the `job-finder` project) opens MockMate at `/#job=<JSON>` with `role`, `company`, `level` and `description`. `lib/handoff.ts` reads and trims them, fills in the setup, and removes them from the address bar. The resume is not passed along; the candidate adds it here.
+
 ## Visitor tracking
 
 Counts visitors per day. Open `/admin` and enter `ADMIN_PASSWORD` to open the admin dashboard: devices today, over 7 and over 30 days, interviews saved online, and a chart and table per day. Select a day for its visit log: device, IP hash, browser, first and last seen.

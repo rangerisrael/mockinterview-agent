@@ -80,6 +80,7 @@ import { cn } from "@/lib/utils";
 /** shadcn Button with motion gestures (press feedback on primary actions). */
 const MotionButton = motion.create(Button);
 import { isITRole } from "@/lib/roles";
+import { jobFromHash, type JobHandoff } from "@/lib/handoff";
 import { Hero, SAMPLE_RESUME, SessionPreview } from "./Landing";
 import VoiceInterview from "./VoiceInterview";
 import { ThemeToggle } from "./ThemeToggle";
@@ -252,13 +253,28 @@ export default function InterviewApp() {
   const [finishedAt, setFinishedAt] = useState(0);
   /** A share link in the address bar (#s=… or #r=…): shown instead of the app, behind its access code. */
   const [shared, setShared] = useState<ShareTarget | null>(null);
+  /** The job JobMate sent to practice for, if any. */
+  const [job, setJob] = useState<JobHandoff | null>(null);
 
   useEffect(() => {
-    const load = () => setShared(shareTarget(location.hash));
+    const load = () => {
+      setShared(shareTarget(location.hash));
+      const sent = jobFromHash(location.hash);
+      if (!sent) return;
+      setJob(sent);
+      setOptions((o) => ({ ...o, role: sent.role, level: sent.level ?? o.level, jobDescription: sent.jobDescription }));
+      // Keep the job post out of the address bar, the history and analytics.
+      history.replaceState(null, "", location.pathname + location.search);
+    };
     load();
     window.addEventListener("hashchange", load);
     return () => window.removeEventListener("hashchange", load);
   }, []);
+
+  const clearJob = () => {
+    setJob(null);
+    setOptions((o) => ({ ...o, jobDescription: "" }));
+  };
 
   const leaveShared = () => {
     history.replaceState(null, "", location.pathname + location.search);
@@ -286,7 +302,8 @@ export default function InterviewApp() {
       const data = await post<{ profile: Profile; resumeText: string }>("/api/resume", form);
       setProfile(data.profile);
       setResumeText(data.resumeText);
-      if (data.profile.headline) setOptions((o) => ({ ...o, role: data.profile.headline }));
+      // A job from JobMate already set the role.
+      if (data.profile.headline && !job) setOptions((o) => ({ ...o, role: data.profile.headline }));
       setStep(practice === "voice" ? "voice" : "setup");
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Upload failed";
@@ -393,9 +410,21 @@ export default function InterviewApp() {
           )
         ) : (
         <>
+        {step === "upload" && job && (
+          <Card className="mb-6 flex-row flex-wrap items-center justify-between gap-3 px-5 py-4">
+            <p className="min-w-0 text-sm break-words">
+              Practicing for <strong className="font-semibold">{job.role}</strong>
+              {job.company && ` at ${job.company}`}. Add your resume to start.
+            </p>
+            <Button variant="ghost" className="min-h-11" onClick={clearJob}>
+              <X aria-hidden="true" />
+              Remove job
+            </Button>
+          </Card>
+        )}
         {step === "upload" && <UploadStep busy={busy} onSubmit={handleUpload} practice={practice} onPractice={setPractice} />}
         {step === "voice" && profile && (
-          <VoiceInterview profile={profile} resumeText={resumeText} role={options.role} level={options.level} onExit={() => setStep("upload")} />
+          <VoiceInterview profile={profile} resumeText={resumeText} role={options.role} level={options.level} jobDescription={options.jobDescription} onExit={() => setStep("upload")} />
         )}
         {step === "setup" && profile && (
           <SetupStep profile={profile} options={options} setOptions={setOptions} busy={busy} onStart={startSession} />
@@ -1163,6 +1192,8 @@ function SetupStep(props: {
   onStart: () => void;
 }) {
   const { profile, setOptions, busy, onStart } = props;
+  // Starts open when JobMate sent a job description, so it can be checked.
+  const [jdOpen] = useState(() => !!props.options.jobDescription);
   const it = isITRole(props.options.role);
   // What this role allows. Edits go to the user's own options, so Coding comes back if the role changes back to IT.
   const options = optionsForRole(props.options);
@@ -1336,7 +1367,7 @@ function SetupStep(props: {
             </div>
           </div>
 
-          <details className="group rounded-xl border border-border transition-colors open:bg-surface-2/40">
+          <details open={jdOpen} className="group rounded-xl border border-border transition-colors open:bg-surface-2/40">
             <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-4 py-2 text-sm font-medium text-brand [&::-webkit-details-marker]:hidden">
               Add a job description (optional)
               <ChevronDown className="size-4 shrink-0 transition-transform duration-200 group-open:rotate-180" aria-hidden="true" />

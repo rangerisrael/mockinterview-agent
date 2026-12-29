@@ -44,16 +44,18 @@ export default function VoiceInterview({
   resumeText,
   role,
   level,
+  jobDescription = "",
   onExit,
 }: {
   profile: Profile;
   resumeText: string;
   role: string;
   level: VoiceSetup["level"];
+  jobDescription?: string;
   onExit: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>("setup");
-  const [setup, setSetup] = useState<VoiceSetup>({ role, level, accent: "us", interviewer: "business-f", minutes: 10, jobDescription: "" });
+  const [setup, setSetup] = useState<VoiceSetup>({ role, level, accent: "us", interviewer: "business-f", minutes: 10, jobDescription });
   const [lines, setLines] = useState<TranscriptLine[]>([]);
   const [feedback, setFeedback] = useState<VoiceFeedback | null>(null);
 
