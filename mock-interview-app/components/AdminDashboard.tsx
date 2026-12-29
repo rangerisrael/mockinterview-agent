@@ -5,6 +5,7 @@ import { LogoMark } from "@/components/Logo";
 import { Mascot } from "@/components/Mascot";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import VisitorChart from "@/components/VisitorChart";
+import { GA_REPORTS_URL } from "@/lib/analytics";
 import { MAX_VISIT_LOG, VISIT_DAYS, type AdminSummary, type VisitEntry } from "@/lib/visits";
 
 const label = (day: string) =>
@@ -74,9 +75,12 @@ export default function AdminDashboard() {
           <LogoMark />
           <h1 className="font-display text-2xl font-semibold">Admin dashboard</h1>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {summary && (
             <>
+              <a className="btn-secondary" href={GA_REPORTS_URL} target="_blank" rel="noreferrer">
+                Google Analytics
+              </a>
               <button className="btn-secondary" onClick={() => load()} disabled={loading}>{loading ? "Loading…" : "Refresh"}</button>
               <button className="btn-secondary" onClick={signOut}>Lock</button>
             </>

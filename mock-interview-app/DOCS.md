@@ -164,6 +164,10 @@ Counts visitors per day. Open `/admin` and enter `ADMIN_PASSWORD` to open the ad
 | `GET /api/admin/visitors` | Daily counts; needs the `x-admin-password` header |
 | `GET /api/admin/visitors?day=YYYY-MM-DD` | That day's visit log (newest 500 devices); same header |
 
+### Google Analytics
+
+`components/GoogleAnalytics.tsx` loads the tag for the stream in `lib/analytics.ts` on the deployed home page only: not on localhost, `/admin` or shared report links. Ad features are off, and no analytics cookies are set in the EEA, UK and Switzerland because the app has no consent banner. `/admin` links to the reports.
+
 ## Brand
 
 - **Logo:** `LogoMark` in `components/Logo.tsx`, a 3D speech bubble with a raised M that follows the theme colour. `app/icon.svg`, `app/apple-icon.png` and `app/favicon.ico` are the same drawing in blue; update them if the logo changes.

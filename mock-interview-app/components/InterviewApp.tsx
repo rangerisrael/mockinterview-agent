@@ -460,7 +460,7 @@ export default function InterviewApp() {
       )}
 
       <footer className="px-4 py-6 text-center text-xs text-muted-foreground print:hidden">
-        Your resume is processed only to generate questions and is not stored. Finished reports are kept in this browser only.
+        Your resume is processed only to generate questions and is not stored. Finished reports are kept in this browser, or in our database when online history is on. We count visits with a random browser ID, a scrambled IP address and Google Analytics.
       </footer>
     </div>
     </PrivacyContext.Provider>
